@@ -34,6 +34,30 @@ final class SkipScrubPreviewTests: XCTestCase {
         XCTAssertFalse(player.showsScrubPreview)
     }
 
+    func testChapterSkips() {
+        let player = makePlayer(at: 25)
+        XCTAssertFalse(player.canSkipChapters)
+        player.chapters = [PlayerChapterInfo(index: 0, title: nil, time: 0)]
+        XCTAssertFalse(player.canSkipChapters)
+        player.chapters = [0, 20, 40].enumerated().map { PlayerChapterInfo(index: $0.offset, title: nil, time: $0.element) }
+        XCTAssertTrue(player.canSkipChapters)
+
+        player.seekToAdjacentChapter(forward: true)
+        XCTAssertEqual(player.currentTime, 40)
+        player.seekToAdjacentChapter(forward: true)
+        XCTAssertEqual(player.currentTime, 40, "There is no chapter after the last.")
+        player.seekToAdjacentChapter(forward: false)
+        XCTAssertEqual(player.currentTime, 20)
+        player.seekToAdjacentChapter(forward: false)
+        XCTAssertEqual(player.currentTime, 0)
+
+        // Well into a chapter, back returns to its start first.
+        let later = makePlayer(at: 50)
+        later.chapters = player.chapters
+        later.seekToAdjacentChapter(forward: false)
+        XCTAssertEqual(later.currentTime, 40)
+    }
+
     func testOnlyASkipOnItsOwnSeeksAtOnce() {
         func atOnce(_ since: Duration?, scrubbing: Bool = false, party: Bool = false) -> Bool {
             SkipBurst.seeksAtOnce(sinceLastSkip: since, isScrubbing: scrubbing, playsTogether: party)

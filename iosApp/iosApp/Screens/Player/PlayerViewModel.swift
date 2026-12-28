@@ -11392,6 +11392,12 @@ class PlayerViewModel {
         seekTo(seconds: seconds)
     }
 
+    /// A lone chapter is the whole film: there is nowhere to skip to. Chapters
+    /// of a channel's program can lie past its live point.
+    var canSkipChapters: Bool { chapters.count > 1 && !isLiveChannelPlayback }
+
+    /// Back goes to the start of the current chapter or, within its first
+    /// seconds, to the chapter before, so that repeated presses keep going back.
     func seekToAdjacentChapter(forward: Bool) {
         guard !chapters.isEmpty else { return }
         stillWatchingGuard.recordViewerAction()
@@ -11400,7 +11406,7 @@ class PlayerViewModel {
         if forward {
             target = sorted.first { $0.time > currentTime + 1.0 }
         } else {
-            target = sorted.last { $0.time < currentTime - 1.0 }
+            target = sorted.last { $0.time < currentTime - 3.0 } ?? sorted.first
         }
         if let target {
             seekTo(seconds: target.time)

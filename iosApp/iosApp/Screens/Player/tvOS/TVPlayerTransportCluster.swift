@@ -19,7 +19,7 @@ struct TVPlayerTransportCluster: View {
     @FocusState.Binding var focusedButton: FocusTarget?
 
     enum FocusTarget: Hashable {
-        case skipBack, playPause, skipForward, nextUp, menu(TVPlayerMenu), dismiss
+        case previousChapter, skipBack, playPause, skipForward, nextChapter, nextUp, menu(TVPlayerMenu), dismiss
         case goLive, channelDown, channelUp, channels, guide
 
         @MainActor
@@ -29,6 +29,7 @@ struct TVPlayerTransportCluster: View {
             case .channelDown, .channelUp:
                 player.liveChannelSession.map { LiveTVStore.shared.canStep(from: $0.channelId) } == true
             case .channels, .guide: player.isLiveChannelPlayback
+            case .previousChapter, .nextChapter: player.canSkipChapters
             case .nextUp: player.canShowNextUpScreen
             case .menu(let menu): TVPlayerMenu.controls(for: player).contains(menu)
             default: true
@@ -38,9 +39,11 @@ struct TVPlayerTransportCluster: View {
         /// The same names as the iPhone player's buttons.
         var identifier: String {
             switch self {
+            case .previousChapter: "player.previous-chapter"
             case .skipBack: "player.skip-back"
             case .playPause: "player.play-pause"
             case .skipForward: "player.skip-forward"
+            case .nextChapter: "player.next-chapter"
             case .nextUp: "player.next"
             case .menu(let menu): "player.\(menu)"
             case .dismiss: "player.close"
@@ -83,6 +86,15 @@ struct TVPlayerTransportCluster: View {
 
     private var primaryRow: some View {
         HStack(spacing: 10) {
+            // Two arrows and a bar: Next Up already has the single arrow.
+            if viewModel.canSkipChapters {
+                iconButton(
+                    systemName: "backward.end.alt.fill",
+                    focus: .previousChapter,
+                    accessibilityLabel: Text(.audiobookTransportPreviousChapter)
+                ) { viewModel.seekToAdjacentChapter(forward: false) }
+            }
+
             iconButton(
                 systemName: SeekIntervalLabel.symbolName(.backward, seconds: viewModel.skipIntervals.backward),
                 focus: .skipBack,
@@ -101,6 +113,14 @@ struct TVPlayerTransportCluster: View {
                 focus: .skipForward,
                 accessibilityLabel: Text(SeekIntervalLabel.accessibilityLabel(.forward, seconds: viewModel.skipIntervals.forward))
             ) { viewModel.skipForward() }
+
+            if viewModel.canSkipChapters {
+                iconButton(
+                    systemName: "forward.end.alt.fill",
+                    focus: .nextChapter,
+                    accessibilityLabel: Text(.audiobookTransportNextChapter)
+                ) { viewModel.seekToAdjacentChapter(forward: true) }
+            }
         }
     }
 
