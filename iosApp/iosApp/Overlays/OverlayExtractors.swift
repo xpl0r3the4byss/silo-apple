@@ -78,6 +78,7 @@ extension OverlayData {
         data.edition        = summary.edition
         data.multiAudio     = summary.multiAudio
         data.multiSub       = summary.multiSub
+        data.discCount      = summary.discCount
     }
 
     /// The first name with something in it, trimmed, as web's

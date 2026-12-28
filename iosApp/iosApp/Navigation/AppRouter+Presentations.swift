@@ -113,6 +113,10 @@ extension AppRouter {
         var remoteStart: SiloRemoteStart? = nil
         /// The shuffle this playback starts; its `current` is `contentId`.
         var shuffle: APIv2Shuffle? = nil
+        /// Opens the menus of this DVD image instead of playing the item.
+        var discMenuFileID: Int? = nil
+        /// Offers these discs to choose from instead of playing the item.
+        var discSet: [CatalogDisc] = []
         /// Hints supplied by the originating screen (e.g. the detail page,
         /// which has just loaded the catalog item) so the player's now-
         /// playing widget can publish artwork without re-fetching the

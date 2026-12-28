@@ -1418,7 +1418,7 @@ class PlayerViewModel {
     var hasReachedEndOfFile = false
     /// The item played to its end. An end of stream short of the end (the
     /// source went away) parks the player the same way but finishes nothing.
-    private var finishedAtEndOfFile: Bool {
+    var finishedAtEndOfFile: Bool {
         hasReachedEndOfFile && !reachedEndPrematurely
     }
     /// Parked on an end of stream short of the end of the item.

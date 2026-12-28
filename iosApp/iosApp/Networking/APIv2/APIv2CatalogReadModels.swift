@@ -31,6 +31,8 @@ enum APIv2CatalogRead {
         /// The series' episode labels: "air_date" or absent.
         let episodeLabels: String?
         let extras: [ItemExtraInfo]?
+        /// The numbered disc images to choose from, two or more.
+        let discs: [CatalogDisc]?
         let firstAirDate: String?
         let folderPaths: [String]?
         let genres: [String]
@@ -238,6 +240,7 @@ enum APIv2CatalogRead {
         let hdr: String?
         let multiAudio: Bool?
         let multiSub: Bool?
+        let discCount: Int64?
         let releaseType: String?
         let resolution: String?
         let videoCodec: String?
@@ -285,6 +288,8 @@ enum APIv2CatalogRead {
         let container: String
         let credits: Marker?
         let recap: Marker?
+        /// A DVD image with menus (`APIv2Client.stepDiscMenu`).
+        let discMenu: Bool?
         let duration: Int64
         let editionKey: String?
         let editionRaw: String?
@@ -339,6 +344,8 @@ enum APIv2CatalogRead {
         let container: String
         let credits: WatchMarker?
         let recap: WatchMarker?
+        /// A DVD image with menus (`APIv2Client.stepDiscMenu`).
+        let discMenu: Bool?
         let durationSeconds: Int64
         var duration: Int64 { durationSeconds }
         let editionKey: String?
@@ -408,6 +415,16 @@ enum APIv2CatalogRead {
         let defaultFileId: String?
         let totalDurationSeconds: Int64?
         let versions: [WatchFileVersion]
+    }
+
+    struct CatalogDisc: Decodable {
+        let discMenu: Bool?
+        let durationSeconds: Int64?
+        let extraCount: Int64?
+        let fileId: String
+        let label: String?
+        let number: Int64
+        let seasonNumber: Int64?
     }
 
     struct ItemExtraInfo: Decodable {

@@ -2240,6 +2240,7 @@ extension ItemDetail {
             // would disappear the moment enrichment succeeds.
             videos: videos,
             extras: extras,
+            discs: discs,
             machineTranslatedFields: machineTranslatedFields,
             themes: themes,
             userRating: userRating

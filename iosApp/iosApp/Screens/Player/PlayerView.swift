@@ -33,6 +33,8 @@ struct PlayerView: View {
     let remoteStart: SiloRemoteStart?
     let shuffle: APIv2Shuffle?
     let onPlaybackStarted: (() -> Void)?
+    /// The title played to its end; the owner shows what follows.
+    let onPlaybackEnded: (() -> Void)?
     let onDismissRequested: (() -> Void)?
 
     @StateObject private var viewModelBox: PlayerViewModelBox
@@ -114,6 +116,7 @@ struct PlayerView: View {
         remoteStart: SiloRemoteStart? = nil,
         shuffle: APIv2Shuffle? = nil,
         onPlaybackStarted: (() -> Void)? = nil,
+        onPlaybackEnded: (() -> Void)? = nil,
         onDismissRequested: (() -> Void)? = nil
     ) {
         self.contentId = contentId
@@ -133,6 +136,7 @@ struct PlayerView: View {
         self.remoteStart = remoteStart
         self.shuffle = shuffle
         self.onPlaybackStarted = onPlaybackStarted
+        self.onPlaybackEnded = onPlaybackEnded
         self.onDismissRequested = onDismissRequested
     }
 
@@ -552,6 +556,11 @@ struct PlayerView: View {
             guard isPlaying, !didNotifyPlaybackStarted else { return }
             didNotifyPlaybackStarted = true
             onPlaybackStarted?()
+        }
+        .onChange(of: viewModel.finishedAtEndOfFile) { _, finished in
+            guard finished, let onPlaybackEnded else { return }
+            if ownsPlayer { viewModel.cleanup() }
+            onPlaybackEnded()
         }
         #if os(tvOS)
         .onChange(of: viewModel.showControls) { _, visible in

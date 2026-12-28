@@ -964,6 +964,32 @@ final class AppRouter {
         #endif
     }
 
+    #if os(tvOS)
+    /// Put a DVD image in: its menus take the player's cover, and the titles
+    /// chosen there play inside it.
+    /// With a set of discs, the viewer chooses one first.
+    func presentDiscMenu(contentId: String, fileId: Int, discs: [CatalogDisc] = []) {
+        if needsPartyDeparture({ router in
+            router.presentDiscMenu(contentId: contentId, fileId: fileId, discs: discs)
+        }) { return }
+        var presentation = PlayerPresentation(
+            contentId: contentId,
+            fileId: fileId,
+            audioTrackIndex: nil,
+            subtitleTrackIndex: nil,
+            startFromBeginning: false,
+            resumePosition: nil,
+            prefersLastUsedVersion: false,
+            returnToContentId: nil,
+            posterURL: nil,
+            backdropURL: nil
+        )
+        presentation.discMenuFileID = fileId
+        presentation.discSet = discs
+        presentedPlayer = presentation
+    }
+    #endif
+
     /// Present offline playback of a completed download. iOS/iPadOS use a
     /// full-window cover; macOS pushes the offline player route.
     func presentOfflinePlayer(

@@ -208,6 +208,8 @@ struct TVCircleActionButton: View {
     var isActive = false
     let title: String
     let accessibilityLabel: String
+    /// Shows the title at rest too.
+    var keepsTitle = false
     let action: () -> Void
 
     @FocusState private var isFocused: Bool
@@ -224,7 +226,8 @@ struct TVCircleActionButton: View {
             title: title,
             isFocused: isFocused,
             isPressed: isPressed,
-            stabilizesFocusMotion: true
+            stabilizesFocusMotion: true,
+            keepsTitle: keepsTitle
         )
         .accessibilityHidden(true)
         .overlay {
@@ -254,6 +257,7 @@ private struct TVCirclePillSurface: View {
     let isFocused: Bool
     let isPressed: Bool
     let stabilizesFocusMotion: Bool
+    var keepsTitle = false
 
     @State private var isExpanded = false
 
@@ -302,9 +306,10 @@ private struct TVCirclePillSurface: View {
         .animation(TVCircleFocusMotion.resize, value: isFocused)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: isPressed)
         .onChange(of: isFocused, initial: true) { _, focused in
-            guard focused != isExpanded else { return }
+            let expanded = focused || keepsTitle
+            guard expanded != isExpanded else { return }
             withAnimation(TVCircleFocusMotion.resize) {
-                isExpanded = focused
+                isExpanded = expanded
             }
         }
     }
@@ -351,6 +356,7 @@ enum TVCircleFocusMotion {
 enum TVDetailAction: Hashable {
     case play
     case startOver
+    case discMenu
     case edition
     case version
     case audio
@@ -404,6 +410,9 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     var playProgress: Double? = nil
     let onPlay: () -> Void
     let onStartOver: (() -> Void)?
+    /// Nil unless the shown version is a DVD image with menus.
+    var onDiscMenu: (() -> Void)? = nil
+    var discMenuTitle = DiscMenuLabel.text
     let inWatchlist: Bool
     let onToggleWatchlist: () -> Void
     /// Stable identity for the detail page. A newly opened content page gets
@@ -521,6 +530,19 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                     )
                     .disabled(isEditingRating)
                     .tvDetailActionFocus(.startOver, actionFocus)
+                }
+
+                if let onDiscMenu {
+                    TVCircleActionButton(
+                        icon: "opticaldisc",
+                        title: discMenuTitle,
+                        accessibilityLabel: discMenuTitle,
+                        // Two discs are worth seeing without moving onto the button.
+                        keepsTitle: discMenuTitle == DiscSetLabel.choose,
+                        action: onDiscMenu
+                    )
+                    .disabled(isEditingRating)
+                    .tvDetailActionFocus(.discMenu, actionFocus)
                 }
 
                 playbackSelectors(actionFocus)
@@ -709,6 +731,7 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     private var entryAction: TVDetailAction {
         var action = lastFocusedAction
         if action == .startOver, onStartOver == nil { action = .play }
+        if action == .discMenu, onDiscMenu == nil { action = .play }
         if action == .rating, rating == nil { action = .play }
         if disabledActions.contains(action) { action = .play }
         if action == .play, playTitle == nil || !showsPlayButton || isPlayDisabled { return .watchlist }

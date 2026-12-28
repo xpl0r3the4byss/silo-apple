@@ -85,6 +85,8 @@ struct OverlaySummary: Codable, Hashable {
     let edition: String?
     let multiAudio: Bool?
     let multiSub: Bool?
+    /// How many discs a set of numbered disc images has; absent below two.
+    var discCount: Int? = nil
 }
 
 struct MediaItemUserState: Codable, Hashable {
@@ -862,6 +864,8 @@ struct ItemDetail: Codable {
     /// Local extras discovered by the scanner. Each carries its own
     /// `contentId`, playable through the normal `/watch` flow.
     var extras: [ItemExtra]? = nil
+    /// The numbered disc images to choose from; absent below two.
+    var discs: [CatalogDisc]? = nil
     /// The viewer's favorite, watchlist and played flags from the v2 detail
     /// read (`user_state`); absent without a profile. `var` with a default
     /// for the same memberwise-initializer reason as `videos`.
@@ -932,6 +936,20 @@ struct ItemVideo: Codable, Hashable {
         // detail decode.
         isOfficial = try c.decodeIfPresent(Bool.self, forKey: .isOfficial) ?? false
     }
+}
+
+/// One disc of a set, which belongs to a movie or to a season.
+struct CatalogDisc: Codable, Hashable, Identifiable {
+    let number: Int
+    var seasonNumber: Int? = nil
+    /// What the disc is called besides its number: "Theatrical Cut".
+    var label: String? = nil
+    let fileId: Int
+    var durationSeconds: Int? = nil
+    /// The disc's other titles.
+    var extraCount: Int? = nil
+    var discMenu: Bool? = nil
+    var id: Int { fileId }
 }
 
 /// A local extras file (server `ItemExtraInfo`). `contentId` is a playable
@@ -1267,6 +1285,8 @@ struct FileVersion: Codable, Identifiable, Hashable {
     var effectiveAudioLanguage: String?
     /// Whether the server publishes seek-bar previews for this file.
     let trickplayAvailable: Bool?
+    /// The file is a DVD image with menus.
+    var discMenu: Bool? = nil
     var id: Int { fileId }
     var editionDisplayLabel: String {
         let trimmed = editionRaw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

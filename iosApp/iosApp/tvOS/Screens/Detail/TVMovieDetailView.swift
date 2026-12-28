@@ -181,6 +181,8 @@ struct TVMovieDetailView: View {
             playProgress: DetailPlayLabel.resumeFraction(detail.userData, shown: currentVersion, in: availableVersions),
             onPlay: { onPlay(false) },
             onStartOver: hasResumeProgress ? { onPlay(true) } : nil,
+            onDiscMenu: discMenuAction,
+            discMenuTitle: discSet.isEmpty ? DiscMenuLabel.text : DiscSetLabel.choose,
             inWatchlist: inWatchlist,
             onToggleWatchlist: onToggleWatchlist,
             focusResetKey: detail.contentId,
@@ -219,6 +221,20 @@ struct TVMovieDetailView: View {
             },
             moreMenu: { moreMenu }
         )
+    }
+
+    /// The discs to choose from, whichever version the page shows.
+    private var discSet: [CatalogDisc] {
+        guard let discs = detail.discs, discs.count > 1 else { return [] }
+        return discs
+    }
+
+    private var discMenuAction: (() -> Void)? {
+        if let first = discSet.first {
+            return { partyRouter.presentDiscMenu(contentId: detail.contentId, fileId: first.fileId, discs: discSet) }
+        }
+        guard let currentVersion, currentVersion.discMenu == true else { return nil }
+        return { partyRouter.presentDiscMenu(contentId: detail.contentId, fileId: currentVersion.fileId) }
     }
 
     private var ratingInput: TVDetailRating? {

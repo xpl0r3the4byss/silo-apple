@@ -82,6 +82,7 @@ extension ItemDetail {
         self.themes = value.themes
         self.videos = value.videos?.map(ItemVideo.init(catalog:))
         self.extras = try value.extras?.map(ItemExtra.init(catalog:))
+        self.discs = try value.discs?.map(CatalogDisc.init(catalog:))
         self.userState = try value.userState.map {
             MediaItemUserState(
                 played: $0.played,
@@ -264,6 +265,7 @@ extension FileVersion {
         self.effectiveAudioTrackIndex = try value.effectiveAudioTrackIndex.map(catalogLegacyInt)
         self.effectiveAudioLanguage = value.effectiveAudioLanguage
         self.trickplayAvailable = nil
+        self.discMenu = value.discMenu
     }
 }
 
@@ -296,6 +298,7 @@ extension FileVersion {
         self.effectiveAudioTrackIndex = try value.effectiveAudioTrackIndex.map(catalogLegacyInt)
         self.effectiveAudioLanguage = value.effectiveAudioLanguage
         self.trickplayAvailable = value.trickplayAvailable
+        self.discMenu = value.discMenu
     }
 }
 
@@ -382,6 +385,18 @@ extension SubtitleTrackSignature {
     }
 }
 
+extension CatalogDisc {
+    init(catalog value: APIv2CatalogRead.CatalogDisc) throws {
+        self.number = try catalogLegacyInt(value.number)
+        self.seasonNumber = try value.seasonNumber.map(catalogLegacyInt)
+        self.label = value.label
+        self.fileId = try catalogLegacyID(value.fileId)
+        self.durationSeconds = try value.durationSeconds.map(catalogLegacyInt)
+        self.extraCount = try value.extraCount.map(catalogLegacyInt)
+        self.discMenu = value.discMenu
+    }
+}
+
 extension OverlaySummary {
     init(catalog value: APIv2CatalogRead.CatalogItemOverlay) {
         self.resolution = value.resolution
@@ -395,6 +410,7 @@ extension OverlaySummary {
         self.edition = value.edition
         self.multiAudio = value.multiAudio
         self.multiSub = value.multiSub
+        self.discCount = value.discCount.map { Int(clamping: $0) }
     }
 }
 

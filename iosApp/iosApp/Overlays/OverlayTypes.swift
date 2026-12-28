@@ -22,6 +22,7 @@ enum OverlayId: String, Hashable {
     case edition
     case multiAudio = "multi_audio"
     case multiSub = "multi_sub"
+    case discCount = "disc_count"
     // ratings
     case ratingImdb = "rating_imdb"
     case ratingTmdb = "rating_tmdb"
@@ -162,6 +163,7 @@ struct OverlayData: Hashable {
     var edition: String?
     var multiAudio: Bool?
     var multiSub: Bool?
+    var discCount: Int?
     // ratings / metadata (from item fields)
     var ratingImdb: Double?
     var ratingTmdb: Double?

@@ -253,6 +253,13 @@ private extension OverlayRegistry {
             iconCapable: true,
             getValue: { ($0.multiSub == true) ? AppLanguage.string(.overlaysSubtitles) : nil }
         ),
+        OverlayDef(
+            id: .discCount,
+            defaultPosition: .bottomLeft,
+            defaultEnabled: true,
+            iconCapable: false,
+            getValue: { DiscSetLabel.badge($0.discCount) }
+        ),
     ]
 }
 

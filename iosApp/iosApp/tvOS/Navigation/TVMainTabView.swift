@@ -432,28 +432,40 @@ struct TVMainTabView: View {
             set: { router.presentedPlayer = $0?.presentation }
         )) { cover in
             let payload = cover.presentation
-            PlayerView(
-                contentId: payload.contentId,
-                libraryId: payload.libraryId,
-                preferredFileId: payload.fileId,
-                pinsVersion: payload.pinsVersion,
-                preferredAudioTrackIndex: payload.audioTrackIndex,
-                preferredSubtitleTrackIndex: payload.subtitleTrackIndex,
-                startFromBeginning: payload.startFromBeginning,
-                resumePositionOverride: payload.resumePosition,
-                prefersLastUsedVersion: payload.prefersLastUsedVersion,
-                posterURLHint: payload.posterURL,
-                backdropURLHint: payload.backdropURL,
-                watchPartyContext: payload.watchPartyContext,
-                remoteStart: payload.remoteStart,
-                shuffle: payload.shuffle,
-                onPlaybackStarted: {
-                    guard let returnToContentId = payload.returnToContentId,
-                          router.presentedPlayer?.id == payload.id else { return }
-                    router.replaceCurrent(with: .itemDetail(contentId: returnToContentId, libraryId: payload.libraryId))
+            if payload.discSet.count > 1 {
+                TVDiscSetView(contentID: payload.contentId, discs: payload.discSet) {
+                    if router.presentedPlayer?.id == payload.id { router.presentedPlayer = nil }
                 }
-            )
-            .id(payload.id)
+                .id(payload.id)
+            } else if let disc = payload.discMenuFileID {
+                TVDiscMenuView(fileID: disc) {
+                    if router.presentedPlayer?.id == payload.id { router.presentedPlayer = nil }
+                }
+                .id(payload.id)
+            } else {
+                PlayerView(
+                    contentId: payload.contentId,
+                    libraryId: payload.libraryId,
+                    preferredFileId: payload.fileId,
+                    pinsVersion: payload.pinsVersion,
+                    preferredAudioTrackIndex: payload.audioTrackIndex,
+                    preferredSubtitleTrackIndex: payload.subtitleTrackIndex,
+                    startFromBeginning: payload.startFromBeginning,
+                    resumePositionOverride: payload.resumePosition,
+                    prefersLastUsedVersion: payload.prefersLastUsedVersion,
+                    posterURLHint: payload.posterURL,
+                    backdropURLHint: payload.backdropURL,
+                    watchPartyContext: payload.watchPartyContext,
+                    remoteStart: payload.remoteStart,
+                    shuffle: payload.shuffle,
+                    onPlaybackStarted: {
+                        guard let returnToContentId = payload.returnToContentId,
+                              router.presentedPlayer?.id == payload.id else { return }
+                        router.replaceCurrent(with: .itemDetail(contentId: returnToContentId, libraryId: payload.libraryId))
+                    }
+                )
+                .id(payload.id)
+            }
         }
         // Outside the presentation modifiers so presented covers (audio
         // player) inherit the router — ErrorView requires it and traps
