@@ -306,6 +306,7 @@ struct HomeView: View {
                     sections: viewModel.sections,
                     tvRails: rails,
                     libraries: libraries,
+                    splash: TVLibraryTabs.titles(in: libraries).isEmpty ? nil : .home,
                     onOpenTV: openLiveTV,
                     focusRequest: homeFocusRequest,
                     detailReturnFocusRequest: detailReturnFocusRequest,

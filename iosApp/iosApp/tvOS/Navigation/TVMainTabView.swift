@@ -80,6 +80,8 @@ private struct TVRootPage: View, Equatable {
     /// The libraries the page has a card for: Home's row, or a tab's page.
     let libraries: [Library]
     let lastLibraryID: Int?
+    /// The active library is all its tab holds.
+    let isWholeTab: Bool
     let selectedPill: TVLibraryPill
     let focusRequest: Int
     let detailReturnFocusRequest: Int
@@ -91,6 +93,7 @@ private struct TVRootPage: View, Equatable {
             && lhs.activeLibrary == rhs.activeLibrary
             && lhs.libraries == rhs.libraries
             && lhs.lastLibraryID == rhs.lastLibraryID
+            && lhs.isWholeTab == rhs.isWholeTab
             && lhs.selectedPill == rhs.selectedPill
             && lhs.focusRequest == rhs.focusRequest
             && lhs.detailReturnFocusRequest == rhs.detailReturnFocusRequest
@@ -143,6 +146,7 @@ private struct TVRootPage: View, Equatable {
                 type: nil,
                 activeLibrary: activeLibrary,
                 selectedPill: selectedPill,
+                splash: activeLibrary.map { TVTabSplash(library: $0, isWholeTab: isWholeTab) },
                 focusRequest: focusRequest,
                 isTopMenuFocused: menuOwnsFocus,
                 onTopMenuFocusRequest: requestTopMenuFocus
@@ -793,12 +797,14 @@ struct TVMainTabView: View {
         }
         var cards: [Library] = []
         var lastLibraryID: Int?
+        var isWholeTab = false
         switch content {
         case .root(.home):
             cards = TVLibraryTabs.ordered(libraries).filter { navPrefs.showAudiobooks || !$0.isAudiobookLibrary }
         case .root(.libraryTab(let title)):
             activeLibrary = openedLibrary(inTab: title)
             lastLibraryID = tabPlaces[title]?.lastLibraryID
+            isWholeTab = TVLibraryTabs.libraries(in: title, of: libraries).count == 1
             if activeLibrary == nil { cards = TVLibraryTabs.libraries(in: title, of: libraries) }
         case .personal(.library(let id)):
             activeLibrary = libraries.first { $0.id == id }
@@ -810,6 +816,7 @@ struct TVMainTabView: View {
             activeLibrary: activeLibrary,
             libraries: cards,
             lastLibraryID: lastLibraryID,
+            isWholeTab: isWholeTab,
             selectedPill: selectedPill,
             focusRequest: contentFocusRequest,
             detailReturnFocusRequest: detailReturnFocusRequest,

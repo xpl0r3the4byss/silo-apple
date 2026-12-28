@@ -18,6 +18,7 @@ struct TVLibraryTypeTabView: View {
     /// switches within a session (§8); cold start always lands on
     /// Recommended. Written by the cascade dropdown.
     let selectedPill: TVLibraryPill
+    var splash: TVTabSplash? = nil
     var focusRequest: Int = 0
     var isTopMenuFocused: Bool = false
     let onTopMenuFocusRequest: (() -> Void)?
@@ -96,6 +97,7 @@ struct TVLibraryTypeTabView: View {
                 library: library,
                 mediaScope: mediaScope,
                 showsPages: type == nil,
+                splash: splash,
                 focusRequest: focusRequest,
                 isTopMenuFocused: isTopMenuFocused,
                 onMoveUp: onTopMenuFocusRequest

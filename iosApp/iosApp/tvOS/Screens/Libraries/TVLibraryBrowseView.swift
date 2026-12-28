@@ -15,6 +15,7 @@ struct TVLibraryBrowseView: View {
     /// Adds the row that opens all titles and the collections. Off where the
     /// tab's menu lists them.
     var showsPages = false
+    var splash: TVTabSplash? = nil
     /// Focus hand-down token from the shell — claims the first card of row 1
     /// on tab entry.
     var focusRequest: Int = 0
@@ -48,6 +49,16 @@ struct TVLibraryBrowseView: View {
         Group {
             if isLoadingSections && sections.isEmpty {
                 TVFeedLoadingView.library(library.name, usesSquareCovers: library.isAudiobookLibrary)
+                    // The page keeps one look from here until its rows are in.
+                    .overlay {
+                        if let splash, isTopMenuFocused {
+                            ZStack {
+                                TVTabSplashBackground(splash: splash)
+                                TVTabSplashTitle(splash: splash)
+                                    .offset(y: SiloTheme.Skyline.landingContentVerticalOffset)
+                            }
+                        }
+                    }
                     .tvPageFocusOwner(
                         focusRequest: focusRequest,
                         isTopMenuFocused: isTopMenuFocused,
@@ -63,6 +74,7 @@ struct TVLibraryBrowseView: View {
                 TVSkylineSectionFeed(
                     sections: contentSections,
                     pagesOf: showsPages ? library : nil,
+                    splash: splash,
                     libraryId: library.id,
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,

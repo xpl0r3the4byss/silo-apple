@@ -22,6 +22,9 @@ struct TVSkylineSectionFeed: View {
     /// The app language, so a switch gives the marquee the row's current title.
     @Environment(\.locale) private var locale
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Covers the first card's preview while the top menu has focus.
+    private let splash: TVTabSplash?
     /// Focus hand-down token from the shell — claims the first card on entry.
     var focusRequest: Int = 0
     /// Return token from a card-pushed detail page. Every row receives it, but
@@ -78,6 +81,7 @@ struct TVSkylineSectionFeed: View {
         tvRails: [LiveTVHomeRail] = [],
         libraries: [Library] = [],
         pagesOf library: Library? = nil,
+        splash: TVTabSplash? = nil,
         onOpenTV: @escaping (LiveTVHomeDestination) -> Void = { _ in },
         libraryId: Int? = nil,
         focusRequest: Int = 0,
@@ -93,6 +97,7 @@ struct TVSkylineSectionFeed: View {
         self.tvRails = tvRails
         self.libraries = libraries
         self.pagesLibrary = library
+        self.splash = splash
         self.slots = HomeFeedSlot.layout(sections, with: tvRails, libraries: libraries, pagesOf: library)
         self.onOpenTV = onOpenTV
         self.focusRequest = focusRequest
@@ -110,6 +115,12 @@ struct TVSkylineSectionFeed: View {
         ZStack(alignment: .top) {
             TVSkylineBackdrop(model: marqueeModel)
 
+            if let splash {
+                TVTabSplashBackground(splash: splash)
+                    .opacity(showsSplash ? 1 : 0)
+                    .animation(splashAnimation, value: showsSplash)
+            }
+
             // Native scrolling lives only in the bottom row band. The viewport
             // clips at its top edge so rows do not paint through the marquee
             // title, description, and metadata while they scroll upward.
@@ -119,7 +130,14 @@ struct TVSkylineSectionFeed: View {
 
             // Floats over the band above the row; never focusable or hit-testable.
             TVSkylineMarquee(model: marqueeModel)
-            .offset(y: SiloTheme.Skyline.landingContentVerticalOffset)
+                .opacity(showsSplash ? 0 : 1)
+                .accessibilityHidden(showsSplash)
+                .offset(y: SiloTheme.Skyline.landingContentVerticalOffset)
+            if let splash, showsSplash {
+                TVTabSplashTitle(splash: splash)
+                    .offset(y: SiloTheme.Skyline.landingContentVerticalOffset)
+                    .transition(.identity)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.browseLibraryId, marqueeModel.libraryId)
@@ -165,6 +183,12 @@ struct TVSkylineSectionFeed: View {
             guard let source = marqueeSource else { return }
             marqueeModel.replaceContent(marqueeContent(for: source))
         }
+    }
+
+    private var showsSplash: Bool { splash != nil && isTopMenuFocused }
+
+    private var splashAnimation: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: SiloTheme.Skyline.marqueeCrossfadeDuration)
     }
 
     // MARK: - Rows

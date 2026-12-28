@@ -44,6 +44,7 @@ struct TVLibraryTabPage: View {
             .padding(.bottom, 80)
         }
         .scrollClipDisabled()
+        .background { TVTabSplashBackground(splash: TVTabSplash(tab: title, libraries: libraries)) }
         .defaultFocus($focused, entryCard, priority: isTopMenuFocused ? .userInitiated : .automatic)
         .task(id: focusRequest) {
             guard focusRequest > 0, !isTopMenuFocused else { return }
