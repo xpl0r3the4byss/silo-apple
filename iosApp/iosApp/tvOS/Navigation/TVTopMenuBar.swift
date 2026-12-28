@@ -135,6 +135,8 @@ enum TVRootDestination: Hashable {
     case home
     case recommendations
     case libraryType(TVLibraryTabType)
+    /// A tab the server's administrator put libraries in, by its title.
+    case libraryTab(String)
     case calendar
     /// The Live TV guide, shown while the server has TV channels on and the
     /// profile may use them.
@@ -143,7 +145,7 @@ enum TVRootDestination: Hashable {
     var panel: TVTopMenuPanel? {
         switch self {
         case .libraryType, .recommendations: return .root(self)
-        case .home, .calendar, .liveTV: return nil
+        case .home, .libraryTab, .calendar, .liveTV: return nil
         }
     }
 
@@ -152,6 +154,7 @@ enum TVRootDestination: Hashable {
         case .home: return .topBarHome
         case .recommendations: return .topBarForYou
         case .libraryType(let type): return type.label
+        case .libraryTab(let title): return .verbatim(title)
         case .calendar: return .topBarCalendar
         case .liveTV: return .tvTitle
         }
@@ -164,25 +167,52 @@ enum TVRootDestination: Hashable {
         case .home: "home"
         case .recommendations: "recommendations"
         case .libraryType(let type): "library.\(type.rawValue)"
+        case .libraryTab(let title): "libraries.\(title)"
         case .calendar: "calendar"
         case .liveTV: "liveTV"
         }
     }
 
-    /// The fixed Apple TV bar, matching Android TV and Roku: Home, a tab per
-    /// library type the profile can see, For You, Calendar and Live TV when
-    /// available. Search and the profile avatar sit outside this list.
+    /// The bar's tabs: Home, and each optional tab `isShown` lets through
+    /// (it gets the tab and its default). Search and the profile avatar sit
+    /// outside this list.
     static func visibleRoots(
         libraries: [Library],
         showAudiobooks: Bool,
-        liveTVEnabled: Bool = false
+        liveTVEnabled: Bool = false,
+        isShown: (TVRootDestination, Bool) -> Bool = { $1 }
     ) -> [TVRootDestination] {
+        [.home] + optionalRoots(
+            libraries: libraries, showAudiobooks: showAudiobooks, liveTVEnabled: liveTVEnabled
+        ).filter { isShown($0.root, $0.shownByDefault) }.map(\.root)
+    }
+
+    struct OptionalRoot: Hashable {
+        let root: TVRootDestination
+        let shownByDefault: Bool
+    }
+
+    /// Every tab but Home, in bar order. The administrator's library tabs
+    /// replace the ones by type, and then For You and Calendar start in the
+    /// profile menu, so the bar holds what the administrator chose. Without
+    /// them it is the fixed bar Android TV and Roku have.
+    static func optionalRoots(
+        libraries: [Library],
+        showAudiobooks: Bool,
+        liveTVEnabled: Bool
+    ) -> [OptionalRoot] {
+        let live = liveTVEnabled ? [OptionalRoot(root: .liveTV, shownByDefault: true)] : []
+        let titles = TVLibraryTabs.titles(in: libraries)
+        guard titles.isEmpty else {
+            return titles.map { OptionalRoot(root: .libraryTab($0), shownByDefault: true) }
+                + [.recommendations, .calendar].map { OptionalRoot(root: $0, shownByDefault: false) } + live
+        }
         let types = TVLibraryTabType.allCases.filter { type in
             (type != .audiobooks || showAudiobooks)
                 && libraries.contains(where: { type.matches($0) })
         }
-        return [.home] + types.map(TVRootDestination.libraryType)
-            + [.recommendations, .calendar] + (liveTVEnabled ? [.liveTV] : [])
+        return (types.map(TVRootDestination.libraryType) + [.recommendations, .calendar])
+            .map { OptionalRoot(root: $0, shownByDefault: true) } + live
     }
 }
 
@@ -196,6 +226,11 @@ struct TVTopMenuBar: View {
     /// Search leads the bar, so the press toward the tabs swaps in RTL.
     @Environment(\.layoutDirection) private var layoutDirection
     let roots: [TVRootDestination]
+    /// Whether tabs and the avatar open a menu when focus rests on them or
+    /// moves down. Off with the administrator's tabs: there the page follows
+    /// focus along the tabs (`onShowRoot`), as in the system tab bar, and the
+    /// avatar's menu takes a press.
+    var opensMenusOnFocus = true
     let selectedRoot: TVRootDestination
     let currentProfile: UserProfile?
     @Binding var isMenuFocused: Bool
@@ -255,6 +290,9 @@ struct TVTopMenuBar: View {
     /// bar element, and correcting that a frame later, which flashed.
     var isPanelAnchorLive = false
     let onSelectRoot: (TVRootDestination) -> Void
+    /// Focus moved along the bar and rests on this tab: show its page and
+    /// leave focus in the bar. Only without menus.
+    var onShowRoot: (TVRootDestination) -> Void = { _ in }
     let onSearch: () -> Void
     /// A bar element rested under focus for the dwell interval, or focus
     /// left every dwellable element (`nil` → close any open panel). §5.3.
@@ -282,6 +320,10 @@ struct TVTopMenuBar: View {
     /// Dwell timer keyed on the focused element; cancelled on every focus
     /// move so bar sweeps never open a panel (§5.3, Open-Q5/Q7).
     @State private var dwellTask: Task<Void, Never>?
+    /// Waits for focus to settle on a tab before its page shows, so a swipe
+    /// across the bar doesn't load every page on the way.
+    @State private var showTask: Task<Void, Never>?
+    private static let showDelay: Duration = .milliseconds(150)
     /// The last bar element focus actually settled on. Used to restore focus
     /// when opening/closing the dropdown overlay transiently drops it.
     @State private var lastBarFocus: TVTopMenuFocus?
@@ -396,7 +438,8 @@ struct TVTopMenuBar: View {
                 isMenuFocused = true
             }
         }
-        .onChange(of: focusedItem) { _, newValue in
+        .onChange(of: focusedItem) { oldValue, newValue in
+            scheduleShow(from: oldValue, to: newValue)
             let item = newValue.map { String(describing: $0) } ?? "nil"
             Self.logger.debug("topMenu.focus item=\(item, privacy: .public) panelHasFocus=\(panelHasFocus, privacy: .public) panelEntersFocus=\(panelEntersFocus, privacy: .public)")
             focusedPanelElement = dwellTarget(for: newValue)
@@ -468,6 +511,7 @@ struct TVTopMenuBar: View {
         }
         .onDisappear {
             dwellTask?.cancel()
+            showTask?.cancel()
             focusedPanelElement = nil
         }
     }
@@ -569,7 +613,7 @@ struct TVTopMenuBar: View {
                 .foregroundStyle(tabForeground(isSelected: isSelected, isFocused: isFocused))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(maxWidth: 260)
+                .frame(maxWidth: 400)
                 .padding(.horizontal, compact ? 18 : SiloTheme.Skyline.tabPaddingHorizontal)
                 .padding(.vertical, SiloTheme.Skyline.tabPaddingVertical)
                 .modifier(TVTopMenuCapsuleChrome(isSelected: isSelected, isFocused: isFocused))
@@ -594,9 +638,13 @@ struct TVTopMenuBar: View {
         // on the tab *kind* — invariant, so opening a panel never restructures
         // this focused button (which dropped focus).
         .modifier(TVTopMenuDownHandler(
-            canOpenPanel: root.panel != nil,
+            canOpenPanel: opensMenusOnFocus && root.panel != nil,
             onDown: { onEnterPanel(.root(root)) },
-            onDownToContent: onEnterContent,
+            onDownToContent: {
+                // Down can come before the page has followed focus here.
+                if !opensMenusOnFocus { onShowRoot(root) }
+                onEnterContent()
+            },
             // Live is the last tab. Its way on to the avatar has to share
             // the one handler.
             onTrailing: root == .liveTV ? { focusedItem = .profile } : nil
@@ -645,12 +693,13 @@ struct TVTopMenuBar: View {
     }
 
     private func rootPanelHint(for root: TVRootDestination) -> String {
+        guard opensMenusOnFocus else { return "" }
         switch root {
         case .libraryType:
             return AppLanguage.string(.topBarHintLibraries)
         case .recommendations:
             return AppLanguage.string(.topBarHintForYou)
-        case .home, .calendar, .liveTV:
+        case .home, .libraryTab, .calendar, .liveTV:
             return ""
         }
     }
@@ -779,7 +828,7 @@ struct TVTopMenuBar: View {
         .focused($focusedItem, equals: .profile)
         .disabled(isInertBehindMenu(.profile))
         .modifier(TVTopMenuDownHandler(
-            canOpenPanel: true,
+            canOpenPanel: opensMenusOnFocus,
             onDown: { onEnterPanel(.profile) },
             onDownToContent: onEnterContent
         ))
@@ -875,9 +924,24 @@ struct TVTopMenuBar: View {
         }
     }
 
+    /// Focus that enters the bar from the page lands on the selected tab and
+    /// changes nothing; only a move from another bar element shows a page.
+    private func scheduleShow(from old: TVTopMenuFocus?, to new: TVTopMenuFocus?) {
+        showTask?.cancel()
+        guard !opensMenusOnFocus, old != nil, case .root(let root) = new else { return }
+        showTask = Task { @MainActor in
+            try? await Task.sleep(for: Self.showDelay)
+            // A closing menu parks focus on a tab on its way to the avatar.
+            guard !Task.isCancelled, focusedItem == new, focusReturnPending == nil,
+                  !isFocusSuppressed else { return }
+            onShowRoot(root)
+        }
+    }
+
     /// Maps a focused bar element to the panel it should dwell-open, or
     /// `nil` for elements with no panel (wordmark/search/non-library tabs).
     private func dwellTarget(for item: TVTopMenuFocus?) -> TVTopMenuPanel? {
+        guard opensMenusOnFocus else { return nil }
         switch item {
         case .root(let root):
             return root.panel
@@ -1218,6 +1282,10 @@ private struct TVDropdownBoundaryMoveHandler: ViewModifier {
 
 private enum TVProfileAction: Hashable {
     case history
+    case watchlist
+    case favorites
+    case recommendations
+    case calendar
     case requests
     case watchParty
     case settings
@@ -1261,6 +1329,10 @@ struct TVProfileDropdown: View {
     let onSwitchProfile: () -> Void
     let onAddProfile: () -> Void
     let onHistory: () -> Void
+    /// Set while the bar has no For You tab.
+    var onForYou: ((TVPersonalRootDestination) -> Void)?
+    /// Set while the bar has no Calendar tab.
+    var onCalendar: (() -> Void)?
     let onRequests: () -> Void
     let onWatchParty: () -> Void
     let onSettings: () -> Void
@@ -1279,6 +1351,18 @@ struct TVProfileDropdown: View {
             header
             dropdownButton(.menuHistory, systemImage: "clock.fill", action: onHistory)
                 .focused(focus, equals: .history)
+            if let onForYou {
+                dropdownButton(.menuWatchlist, systemImage: "bookmark.fill") { onForYou(.watchlist) }
+                    .focused(focus, equals: .watchlist)
+                dropdownButton(.menuFavorites, systemImage: "heart.fill") { onForYou(.favorites) }
+                    .focused(focus, equals: .favorites)
+                dropdownButton(.topBarForYou, systemImage: "sparkles") { onForYou(.recommendations) }
+                    .focused(focus, equals: .recommendations)
+            }
+            if let onCalendar {
+                dropdownButton(.topBarCalendar, systemImage: "calendar", action: onCalendar)
+                    .focused(focus, equals: .calendar)
+            }
             if showsRequests {
                 dropdownButton(.menuRequests, systemImage: "paperplane.fill", action: onRequests)
                     .focused(focus, equals: .requests)

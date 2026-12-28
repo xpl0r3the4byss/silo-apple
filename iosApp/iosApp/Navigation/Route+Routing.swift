@@ -26,6 +26,8 @@ extension Route {
         #if os(tvOS)
         case .tvDetailPlayer:
             return "player"
+        case .libraryPage:
+            return "libraryPage"
         #endif
         case .player:
             return "player"

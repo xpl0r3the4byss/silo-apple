@@ -21,6 +21,12 @@ enum TVPersonalRootDestination: Hashable {
     case watchlist
     case favorites
     case requests
+    /// For You and Calendar, opened from the profile menu while the bar has
+    /// no tab for them.
+    case recommendations
+    case calendar
+    /// A library no tab in the bar holds.
+    case library(Int)
 }
 
 /// The shell page on screen: its tab, a personal page over it, and each
@@ -30,6 +36,7 @@ struct TVShellPlace: Equatable {
     let root: TVRootDestination
     let personalRoot: TVPersonalRootDestination?
     let pillSelections: [TVLibraryTabType: TVLibraryPill]
+    var tabPlaces: [String: TVLibraryTabPlace] = [:]
 }
 
 /// Carries a page's request to focus the top menu up to the shell: Up at the
@@ -68,8 +75,11 @@ private enum TVRootPageContent: Hashable {
 /// Comparing only the values the page is built from lets them skip it.
 private struct TVRootPage: View, Equatable {
     let content: TVRootPageContent
-    /// The library a type tab is scoped to; nil for every other page.
+    /// The library a library tab is in; nil for every other page.
     let activeLibrary: Library?
+    /// The libraries the page has a card for: Home's row, or a tab's page.
+    let libraries: [Library]
+    let lastLibraryID: Int?
     let selectedPill: TVLibraryPill
     let focusRequest: Int
     let detailReturnFocusRequest: Int
@@ -79,6 +89,8 @@ private struct TVRootPage: View, Equatable {
     static func == (lhs: TVRootPage, rhs: TVRootPage) -> Bool {
         lhs.content == rhs.content
             && lhs.activeLibrary == rhs.activeLibrary
+            && lhs.libraries == rhs.libraries
+            && lhs.lastLibraryID == rhs.lastLibraryID
             && lhs.selectedPill == rhs.selectedPill
             && lhs.focusRequest == rhs.focusRequest
             && lhs.detailReturnFocusRequest == rhs.detailReturnFocusRequest
@@ -94,9 +106,10 @@ private struct TVRootPage: View, Equatable {
                 homeFocusRequest: focusRequest,
                 detailReturnFocusRequest: detailReturnFocusRequest,
                 isTopMenuFocused: menuOwnsFocus,
-                onTopMenuFocusRequest: requestTopMenuFocus
+                onTopMenuFocusRequest: requestTopMenuFocus,
+                libraries: libraries
             )
-        case .root(.recommendations):
+        case .root(.recommendations), .personal(.recommendations):
             RecommendationsView(
                 focusRequest: focusRequest,
                 detailReturnFocusRequest: detailReturnFocusRequest,
@@ -116,7 +129,25 @@ private struct TVRootPage: View, Equatable {
             // section fetches reset cleanly (pill selection survives in
             // pillSelections).
             .id(type)
-        case .root(.calendar):
+        case .root(.libraryTab(let title)) where activeLibrary == nil:
+            TVLibraryTabPage(
+                title: title,
+                libraries: libraries,
+                lastLibraryID: lastLibraryID,
+                focusRequest: focusRequest,
+                isTopMenuFocused: menuOwnsFocus,
+                onTopMenuFocusRequest: requestTopMenuFocus
+            )
+        case .root(.libraryTab), .personal(.library):
+            TVLibraryTypeTabView(
+                type: nil,
+                activeLibrary: activeLibrary,
+                selectedPill: selectedPill,
+                focusRequest: focusRequest,
+                isTopMenuFocused: menuOwnsFocus,
+                onTopMenuFocusRequest: requestTopMenuFocus
+            )
+        case .root(.calendar), .personal(.calendar):
             CalendarView(
                 focusRequest: focusRequest,
                 isTopMenuFocused: menuOwnsFocus,
@@ -200,6 +231,7 @@ struct TVMainTabView: View {
     /// Local, per-profile Audiobooks opt-in for the bar's Audiobooks tab.
     /// Kept here so `.task` can `refresh()` it for the now-known profile.
     @State private var navPrefs = AppNavPreferences.shared
+    @State private var tabPrefs = TVTabPreferences.shared
     /// Visible libraries for the active profile; drives which type tabs
     /// exist and which library each type tab scopes to. Seeded from the
     /// startup prefetch so all type tabs are in the bar's first frame —
@@ -227,6 +259,9 @@ struct TVMainTabView: View {
     /// re-persisted by the cascade selector. Single-library types resolve
     /// trivially and never need an entry.
     @State private var scopeSelections: [TVLibraryTabType: Int] = [:]
+    /// Where each of the administrator's library tabs is, by title.
+    /// Session-only.
+    @State private var tabPlaces: [String: TVLibraryTabPlace]
     /// The anchored panel currently open from the top bar (cascade or
     /// profile), plus whether focus has descended into it. Owned here so it
     /// renders as a scrimmed overlay over the page (§5.3) — not a pushed
@@ -328,10 +363,13 @@ struct TVMainTabView: View {
         _selectedRoot = State(initialValue: place?.root ?? .home)
         _personalRoot = State(initialValue: place?.personalRoot)
         _pillSelections = State(initialValue: place?.pillSelections ?? [:])
+        _tabPlaces = State(initialValue: place?.tabPlaces ?? [:])
     }
 
     private var shellPlace: TVShellPlace {
-        TVShellPlace(root: selectedRoot, personalRoot: personalRoot, pillSelections: pillSelections)
+        TVShellPlace(
+            root: selectedRoot, personalRoot: personalRoot, pillSelections: pillSelections, tabPlaces: tabPlaces
+        )
     }
 
     private var presentedShell: some View {
@@ -353,6 +391,7 @@ struct TVMainTabView: View {
             if router.path.isEmpty {
                 TVTopMenuBar(
                     roots: visibleRoots,
+                    opensMenusOnFocus: opensMenusOnFocus,
                     selectedRoot: selectedRoot,
                     currentProfile: currentProfile,
                     isMenuFocused: $isTopMenuFocused,
@@ -369,6 +408,7 @@ struct TVMainTabView: View {
                     panelEntersFocus: panelEntersFocus,
                     isPanelAnchorLive: isPanelAnchorLive,
                     onSelectRoot: selectRoot(_:),
+                    onShowRoot: showRoot(_:),
                     onSearch: { navigateFromBar(.search) },
                     onDwell: handleDwell(_:),
                     onEnterPanel: enterPanelFor,
@@ -470,6 +510,7 @@ struct TVMainTabView: View {
             // Re-read tab-visibility prefs for the now-known profile (the
             // singleton may hold the previous profile's value after a switch).
             navPrefs.refresh()
+            tabPrefs.refresh()
             // A cold-launch Siri search can be requested before this view
             // exists to observe the change. Open it before the network
             // refresh below so a slow server can't hold it back; a later
@@ -585,6 +626,11 @@ struct TVMainTabView: View {
                     selectRoot(.liveTV)
                 }
             }
+            .onChange(of: router.requestedLibrary) { _, request in
+                guard let request else { return }
+                router.requestedLibrary = nil
+                openLibrary(request.library)
+            }
             .onChange(of: router.requestedSearch) { _, _ in
                 openRequestedSearch()
             }
@@ -699,7 +745,7 @@ struct TVMainTabView: View {
         .ignoresSafeArea(edges: [.top, .horizontal])
         .onExitCommand {
             if router.path.isEmpty {
-                focusTopMenuIfVisible()
+                if !leaveLibraryForItsPage() { focusTopMenuIfVisible() }
             } else {
                 // The root remains mounted behind NavigationStack pushes.
                 // Its old no-op top-menu request consumed Back/Menu while the
@@ -745,9 +791,25 @@ struct TVMainTabView: View {
             activeLibrary = self.activeLibrary(for: type)
             selectedPill = pillSelections[type] ?? .recommended
         }
+        var cards: [Library] = []
+        var lastLibraryID: Int?
+        switch content {
+        case .root(.home):
+            cards = TVLibraryTabs.ordered(libraries).filter { navPrefs.showAudiobooks || !$0.isAudiobookLibrary }
+        case .root(.libraryTab(let title)):
+            activeLibrary = openedLibrary(inTab: title)
+            lastLibraryID = tabPlaces[title]?.lastLibraryID
+            if activeLibrary == nil { cards = TVLibraryTabs.libraries(in: title, of: libraries) }
+        case .personal(.library(let id)):
+            activeLibrary = libraries.first { $0.id == id }
+        default:
+            break
+        }
         return TVRootPage(
             content: content,
             activeLibrary: activeLibrary,
+            libraries: cards,
+            lastLibraryID: lastLibraryID,
             selectedPill: selectedPill,
             focusRequest: contentFocusRequest,
             detailReturnFocusRequest: detailReturnFocusRequest,
@@ -794,7 +856,7 @@ struct TVMainTabView: View {
     /// every time the cascade overlay appeared, even when its rows were
     /// passive labels.
     private var persistentPanels: [TVTopMenuPanel] {
-        var panels = visibleRoots.compactMap(\.panel)
+        var panels = opensMenusOnFocus ? visibleRoots.compactMap(\.panel) : []
         panels.append(.profile)
         return panels
     }
@@ -905,7 +967,7 @@ struct TVMainTabView: View {
                 cascadePanel(for: type, isActive: isActive)
             case .recommendations:
                 forYouPanel(isActive: isActive)
-            case .home, .calendar, .liveTV:
+            case .home, .libraryTab, .calendar, .liveTV:
                 EmptyView()
             }
         case .profile:
@@ -986,6 +1048,12 @@ struct TVMainTabView: View {
                 })
             },
             onHistory: { closePanel(then: { navigateFromBar(.history) }) },
+            onForYou: visibleRoots.contains(.recommendations) ? nil : { page in
+                closePanel(then: { showPersonalRoot(page) })
+            },
+            onCalendar: visibleRoots.contains(.calendar) ? nil : {
+                closePanel(then: { showPersonalRoot(.calendar) })
+            },
             onRequests: { closePanel(then: { navigateFromBar(.requestsHub) }) },
             onWatchParty: { closePanel(then: { navigateFromBar(.watchParty) }) },
             onSettings: { closePanel(then: { navigateFromBar(.settings) }) },
@@ -1359,6 +1427,64 @@ struct TVMainTabView: View {
         selectRoot(.libraryType(type))
     }
 
+    // MARK: - The administrator's library tabs
+
+    /// The tabs by type need their menus to reach a second library.
+    private var opensMenusOnFocus: Bool { TVLibraryTabs.titles(in: libraries).isEmpty }
+
+    /// The library a tab shows: its only one, or the one opened from the
+    /// tab's page. Nil while the page of libraries shows.
+    private func openedLibrary(inTab title: String) -> Library? {
+        let available = TVLibraryTabs.libraries(in: title, of: libraries)
+        if available.count == 1 { return available.first }
+        guard let opened = tabPlaces[title]?.libraryID else { return nil }
+        return available.first { $0.id == opened }
+    }
+
+    private func open(_ library: Library, inTab title: String) {
+        panelFocusExitTask?.cancel()
+        panelFocusExitTask = nil
+        selectRoot(.libraryTab(title), place: TVLibraryTabPlace(
+            libraryID: library.id, lastLibraryID: library.id
+        ))
+    }
+
+    /// Opens a library in the tab that holds it, or over the current tab when
+    /// the bar has none for it.
+    private func openLibrary(_ library: Library) {
+        if let title = library.tab?.title {
+            if visibleRoots.contains(.libraryTab(title)) {
+                open(library, inTab: title)
+                return
+            }
+        } else if let type = TVLibraryTabType.allCases.first(where: { $0.matches(library) }),
+                  visibleRoots.contains(.libraryType(type)) {
+            commitScope(type: type, library: library, pill: nil)
+            return
+        }
+        showPersonalRoot(.library(library.id))
+    }
+
+    /// Back in a library opened from a page of libraries returns to that page
+    /// and to the library's card. False when Back belongs to the bar.
+    private func leaveLibraryForItsPage() -> Bool {
+        if case .library = personalRoot {
+            suppressTopMenuFocusForContentHandoff()
+            returnFromPersonalRootInMenu()
+            contentFocusRequest += 1
+            return true
+        }
+        guard personalRoot == nil, case .libraryTab(let title) = selectedRoot,
+              TVLibraryTabs.libraries(in: title, of: libraries).count > 1,
+              let library = openedLibrary(inTab: title) else { return false }
+        suppressTopMenuFocusForContentHandoff()
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: SiloTheme.normalDuration)) {
+            tabPlaces[title] = TVLibraryTabPlace(lastLibraryID: library.id)
+        }
+        contentFocusRequest += 1
+        return true
+    }
+
     // MARK: - Tab derivation
 
     /// The bar's content tabs. Search and Profile sit outside this list, and
@@ -1367,7 +1493,8 @@ struct TVMainTabView: View {
         TVRootDestination.visibleRoots(
             libraries: libraries,
             showAudiobooks: navPrefs.showAudiobooks,
-            liveTVEnabled: LiveTVFeatureStore.shared.isEnabled
+            liveTVEnabled: LiveTVFeatureStore.shared.isEnabled,
+            isShown: { tabPrefs.shows($0, byDefault: $1) }
         )
     }
 
@@ -1408,6 +1535,7 @@ struct TVMainTabView: View {
             loadedLibraries = []
             scopeSelections = [:]
             pillSelections = [:]
+            tabPlaces = [:]
             ensureSelectedRootIsVisible()
         }
         guard let authority else { return }
@@ -1492,6 +1620,24 @@ struct TVMainTabView: View {
     // MARK: - Root selection & focus
 
     private func selectRoot(_ root: TVRootDestination) {
+        selectRoot(root, place: nil)
+    }
+
+    /// Focus moved to another tab in the bar: its page shows below, and focus
+    /// stays in the bar. A tab of several libraries starts over on its page:
+    /// the library that was open is forgotten once another tab shows.
+    private func showRoot(_ root: TVRootDestination) {
+        guard router.path.isEmpty, openPanel == nil,
+              root != selectedRoot || personalRoot != nil else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: SiloTheme.normalDuration)) {
+            selectedRoot = root
+            tabPlaces = [:]
+            personalRoot = nil
+        }
+    }
+
+    /// `place` is where a library tab opens; nil is its page of libraries.
+    private func selectRoot(_ root: TVRootDestination, place: TVLibraryTabPlace?) {
         let isReselect = root == selectedRoot
         router.popToRoot()
 
@@ -1508,6 +1654,8 @@ struct TVMainTabView: View {
         // Reduce Motion snaps (the `.identity` transition + nil animation).
         withAnimation(reduceMotion ? nil : .easeInOut(duration: SiloTheme.normalDuration)) {
             selectedRoot = root
+            tabPlaces = [:]
+            if case .libraryTab(let title) = root { tabPlaces[title] = place }
             personalRoot = nil
             openPanel = nil
         }
@@ -1574,6 +1722,7 @@ struct TVMainTabView: View {
 
     private func returnToHomeInMenu() {
         selectedRoot = .home
+        tabPlaces = [:]
         panelReturnFocus = nil
         barRequestKeepsFocus = false
         unlockBar()
@@ -1701,8 +1850,7 @@ struct TVMainTabView: View {
     private func openForAgent(_ request: AgentAutomation.ShellRequest) {
         switch request {
         case .library(let library):
-            guard let type = TVLibraryTabType.allCases.first(where: { $0.matches(library) }) else { return }
-            commitScope(type: type, library: library, pill: nil)
+            openLibrary(library)
         case .tab(.recommendations): selectRoot(.recommendations)
         case .tab(.calendar): selectRoot(.calendar)
         case .tab: selectRoot(.home)
@@ -1777,6 +1925,11 @@ struct TVMainTabView: View {
         switch route {
         case .tvDetailPlayer(let play):
             PlayerView(detailPlayback: play)
+        case .libraryPage(let library, .collections):
+            TVLibraryCollectionsView(library: library, onMoveUp: nil, title: library.name)
+                .siloBackground()
+        case .libraryPage(let library, _):
+            TVLibraryGridView(libraryId: library.id, libraryName: library.name, libraryType: library.type)
         case .player(let contentId, let startFromBeginning, let resumePosition, let prefersLastUsedVersion, let libraryId):
             PlayerView(
                 contentId: contentId,

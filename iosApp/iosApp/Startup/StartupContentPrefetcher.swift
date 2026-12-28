@@ -771,6 +771,17 @@ enum StartupContentPrefetcher {
         Task {
             guard let response = try? await fetchUserLibraries() else { return }
             #if os(tvOS)
+            let titles = TVLibraryTabs.titles(in: response.libraries)
+            guard titles.isEmpty else {
+                // A tab of several libraries opens on its page of cards.
+                let direct = titles.map { TVLibraryTabs.libraries(in: $0, of: response.libraries) }
+                    .filter { $0.count == 1 }.compactMap(\.first)
+                for library in direct.prefix(2) {
+                    prefetchLibrarySections(libraryId: library.id)
+                    prefetchTVLibraryGrid(library)
+                }
+                return
+            }
             var gridLibraryIds = Set<Int>()
             for type in [TVLibraryTabType.movies, .series] {
                 let candidates = response.libraries

@@ -23,6 +23,8 @@ enum Route: Hashable {
     case boxSet(id: String, libraryId: Int)
     #if os(tvOS)
     indirect case tvDetailPlayer(TVDetailPlayback)
+    /// All titles or the collections of a library, as a screen of its own.
+    case libraryPage(Library, TVLibraryPill)
     #endif
     /// `prefersLastUsedVersion` is the Continue Watching resume intent: pick
     /// the server's last-used file before the profile-wide quality

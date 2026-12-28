@@ -8,7 +8,8 @@ import SwiftUI
 /// Collections and Browse are reached from the top-bar cascade (§5.3), which
 /// commits `selectedPill`. Up from content goes straight to the bar.
 struct TVLibraryTypeTabView: View {
-    let type: TVLibraryTabType
+    /// Nil when the library is shown by itself and not under a type's tab.
+    let type: TVLibraryTabType?
     /// The library this tab is currently scoped to (§3.1). Resolved by the
     /// shell from the persisted per-profile scope, or the first library on
     /// cold start. The cascade selector (§5.3) switches it.
@@ -69,20 +70,21 @@ struct TVLibraryTypeTabView: View {
         case .series: return .libraryNoLibrariesOfTypeSeries
         case .music: return .libraryNoLibrariesOfTypeMusic
         case .audiobooks: return .libraryNoLibrariesOfTypeAudiobooks
+        case nil: return .libraryNoLibrariesVisibleBody
         }
     }
 
     /// The media type a mixed library is narrowed to: the Movies or Series
     /// tab it was opened from. Single-type libraries are never narrowed.
     static func mediaScope(
-        for type: TVLibraryTabType,
+        for type: TVLibraryTabType?,
         library: Library?
     ) -> LibraryVideoScope? {
         guard library?.isMixedLibrary == true else { return nil }
         switch type {
         case .movies: return .movie
         case .series: return .series
-        case .music, .audiobooks: return nil
+        case .music, .audiobooks, nil: return nil
         }
     }
 
@@ -93,6 +95,7 @@ struct TVLibraryTypeTabView: View {
             TVLibraryBrowseView(
                 library: library,
                 mediaScope: mediaScope,
+                showsPages: type == nil,
                 focusRequest: focusRequest,
                 isTopMenuFocused: isTopMenuFocused,
                 onMoveUp: onTopMenuFocusRequest

@@ -40,6 +40,8 @@ struct HomeView: View {
     var isTopMenuFocused: Bool = false
     var onTopMenuFocusRequest: (() -> Void)? = nil
     var tvService = LiveTVService.live
+    /// tvOS-only: the libraries of Home's Libraries row.
+    var libraries: [Library] = []
 
     @State private var viewModel = HomeViewModel()
     @State private var liveRails: [LiveTVHomeRail] = []
@@ -296,13 +298,14 @@ struct HomeView: View {
     @ViewBuilder
     private var homeContent: some View {
         let rails = visibleTVRails
-        switch HomePresentation(viewModel, hasTVRows: !rails.isEmpty) {
+        switch HomePresentation(viewModel, hasTVRows: !rails.isEmpty || (!libraries.isEmpty && !viewModel.isLoading)) {
         case .feed(let catalogError):
             #if os(tvOS)
             VStack(spacing: 0) {
                 TVSkylineSectionFeed(
                     sections: viewModel.sections,
                     tvRails: rails,
+                    libraries: libraries,
                     onOpenTV: openLiveTV,
                     focusRequest: homeFocusRequest,
                     detailReturnFocusRequest: detailReturnFocusRequest,
@@ -426,6 +429,8 @@ struct HomeView: View {
                             .onAppear { warmRows(after: section) }
                     case .tv(let rail):
                         LiveTVHomeRowView(rail: rail, open: openLiveTV)
+                    case .libraries, .libraryPages:
+                        EmptyView()
                     }
                 }
 

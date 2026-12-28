@@ -1703,12 +1703,23 @@ struct CollectionGroup: Codable, Identifiable, Hashable {
 
 // MARK: - Libraries
 
+/// A library's place in the administrator's navigation tabs. Libraries with
+/// the same title share the tab.
+struct LibraryTab: Codable, Hashable {
+    let title: String
+    let position: Int
+    let order: Int
+}
+
 struct Library: Codable, Identifiable, Hashable {
     let id: Int
     let name: String
     let type: String
     let sortOrder: Int?
     @ArtworkURL var posterUrl: String? = nil
+    /// The navigation tab the server's administrator put the library in; nil
+    /// from a server without tabs of its own.
+    var tab: LibraryTab? = nil
 
     var isMovieLibrary: Bool { SiloMediaType.isMovieLibrary(type) }
     var isAudiobookLibrary: Bool { SiloMediaType.isAudiobookLibrary(type) }

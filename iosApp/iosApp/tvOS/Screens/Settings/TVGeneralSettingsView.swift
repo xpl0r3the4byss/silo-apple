@@ -19,6 +19,7 @@ struct TVGeneralSettingsPane: View {
     @State private var appLanguage = AppLanguagePreferences.shared
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var navPrefs = AppNavPreferences.shared
+    @State private var tabPrefs = TVTabPreferences.shared
     @State private var experimental = ExperimentalFeatures.shared
     @State private var registry = ServerRegistry.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -40,6 +41,7 @@ struct TVGeneralSettingsPane: View {
             }
 
             featuresSection
+            tabsSection
         }
         .task {
             navPrefs.refresh()
@@ -173,6 +175,29 @@ struct TVGeneralSettingsPane: View {
             TVSettingsPickerRow(title: .settingsNotInterestedTitle, action: openNotInterested)
                 .focused(detailFocus, equals: .generalNotInterested)
         }
+    }
+
+    // MARK: - Top tabs
+
+    @ViewBuilder
+    private var tabsSection: some View {
+        TVSettingsSectionHeader(.verbatim(TVLibraryTabLabel.topTabs))
+        ForEach(optionalTabs, id: \.root) { tab in
+            let isOn = tabPrefs.shows(tab.root, byDefault: tab.shownByDefault)
+            TVSettingsToggleRow(title: tab.root.title, isOn: isOn) {
+                tabPrefs.set(tab.root, shown: !isOn, byDefault: tab.shownByDefault)
+            }
+            .focused(detailFocus, equals: .generalTab(tab.root.name))
+        }
+    }
+
+    private var optionalTabs: [TVRootDestination.OptionalRoot] {
+        let cached: LibrariesResponse? = ResponseCache.shared.get(CacheKey.userLibraries)
+        return TVRootDestination.optionalRoots(
+            libraries: cached?.libraries ?? [],
+            showAudiobooks: navPrefs.showAudiobooks,
+            liveTVEnabled: LiveTVFeatureStore.shared.isEnabled
+        )
     }
 
     private var pairedProfileName: LocalizedStringResource {

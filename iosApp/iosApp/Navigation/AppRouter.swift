@@ -783,6 +783,18 @@ final class AppRouter {
         }
     }
 
+    #if os(tvOS)
+    /// A library opened from its card on Home or on its tab's page. A fresh
+    /// `id` makes the same library a new request.
+    struct LibraryRequest: Equatable {
+        let id = UUID()
+        let library: Library
+    }
+
+    /// One-shot, consumed and cleared by `TVMainTabView`.
+    var requestedLibrary: LibraryRequest?
+    #endif
+
     func switchTab(to tab: AppTab) {
         requestedTab = tab
     }

@@ -128,11 +128,17 @@ struct LiveTVHomeRail: Identifiable, Equatable {
 enum HomeFeedSlot: Identifiable {
     case section(ResolvedSection)
     case tv(LiveTVHomeRail)
+    /// Every library the viewer can open. Apple TV only.
+    case libraries([Library])
+    /// The other screens of the library whose page this is. Apple TV only.
+    case libraryPages(Library)
 
     var id: String {
         switch self {
         case .section(let section): section.id
         case .tv(let rail): rail.id
+        case .libraries: "home.libraries"
+        case .libraryPages: "library.pages"
         }
     }
 
@@ -142,7 +148,20 @@ enum HomeFeedSlot: Identifiable {
         case .section(let section):
             section.holdsCollections ? section.collections.first?.rowKey : section.items.first?.contentId
         case .tv(let rail): rail.items.first?.id
+        case .libraries(let libraries): libraries.first.map { String($0.id) }
+        case .libraryPages: "browse"
         }
+    }
+
+    /// The libraries, or a library's other screens, come second: one press
+    /// down from what was being watched, and in view when the page opens.
+    static func layout(
+        _ sections: [ResolvedSection], with rails: [LiveTVHomeRail], libraries: [Library], pagesOf library: Library? = nil
+    ) -> [Self] {
+        var slots = layout(sections, with: rails)
+        if !libraries.isEmpty { slots.insert(.libraries(libraries), at: min(1, slots.count)) }
+        if let library { slots.insert(.libraryPages(library), at: min(1, slots.count)) }
+        return slots
     }
 
     static func layout(_ sections: [ResolvedSection], with rails: [LiveTVHomeRail]) -> [Self] {

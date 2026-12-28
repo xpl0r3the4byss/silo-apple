@@ -645,6 +645,8 @@ struct TVSettingsView: View {
             return AppLanguage.string(.settingsGeneralWatchPartySubtitle, locale: locale)
         case .generalNotInterested:
             return AppLanguage.string(.settingsNotInterestedSummary, locale: locale)
+        case .generalTab:
+            return TVLibraryTabLabel.topTabsCaption
         case .appearanceHome, .appearanceLibrary:
             return AppLanguage.string(.homeCustomizeSettingsDescription, locale: locale)
         case .appearancePosterSize:
@@ -746,6 +748,8 @@ enum TVSettingsDetailFocus: Hashable {
     case generalAudiobooks
     case generalWatchParty
     case generalNotInterested
+    /// A tab of the top bar, by its name.
+    case generalTab(String)
     case appearanceHome
     case appearanceLibrary(Int)
     case appearancePosterSize

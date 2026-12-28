@@ -15,6 +15,8 @@ struct TVSkylineSectionFeed: View {
     /// hold collections instead of titles.
     let sections: [ResolvedSection]
     private let tvRails: [LiveTVHomeRail]
+    private let libraries: [Library]
+    private let pagesLibrary: Library?
     private let slots: [HomeFeedSlot]
     private let onOpenTV: (LiveTVHomeDestination) -> Void
     /// The app language, so a switch gives the marquee the row's current title.
@@ -74,6 +76,8 @@ struct TVSkylineSectionFeed: View {
     init(
         sections: [ResolvedSection],
         tvRails: [LiveTVHomeRail] = [],
+        libraries: [Library] = [],
+        pagesOf library: Library? = nil,
         onOpenTV: @escaping (LiveTVHomeDestination) -> Void = { _ in },
         libraryId: Int? = nil,
         focusRequest: Int = 0,
@@ -87,7 +91,9 @@ struct TVSkylineSectionFeed: View {
     ) {
         self.sections = sections
         self.tvRails = tvRails
-        self.slots = HomeFeedSlot.layout(sections, with: tvRails)
+        self.libraries = libraries
+        self.pagesLibrary = library
+        self.slots = HomeFeedSlot.layout(sections, with: tvRails, libraries: libraries, pagesOf: library)
         self.onOpenTV = onOpenTV
         self.focusRequest = focusRequest
         self.detailReturnFocusRequest = detailReturnFocusRequest
@@ -142,6 +148,7 @@ struct TVSkylineSectionFeed: View {
         }
         .onChange(of: sections.map(\.items)) { _, _ in refreshMarqueeSource() }
         .onChange(of: tvRails) { _, _ in refreshMarqueeSource() }
+        .onChange(of: libraries) { _, _ in refreshMarqueeSource() }
         .onChange(of: sections.map(\.collections)) { _, _ in refreshMarqueeSource() }
         // A refresh can change only a row's library; the marquee warms in it.
         .onChange(of: sections.map(\.libraryId)) { _, _ in refreshMarqueeSource() }
@@ -237,7 +244,33 @@ struct TVSkylineSectionFeed: View {
                     marqueeModel.preview(marqueeContent(for: source), neighborBackdropURLs: [])
                 }
             )
+        case .libraries(let libraries):
+            libraryRow(TVLibraryTabLabel.libraries, libraries.map { .init(library: $0) }, in: slot, index: index)
+        case .libraryPages(let library):
+            libraryRow(
+                TVLibraryTabLabel.browse(library),
+                [.init(library: library, page: .browse), .init(library: library, page: .collections)],
+                in: slot, index: index
+            )
         }
+    }
+
+    private func libraryRow(
+        _ title: String, _ entries: [TVLibrariesRow.Entry], in slot: HomeFeedSlot, index: Int
+    ) -> some View {
+        TVLibrariesRow(
+            title: title, entries: entries, isFirst: index == 0, isTopMenuFocused: isTopMenuFocused,
+            focusRequest: entryToken(for: slot.id),
+            mayClaimFocus: { !isTopMenuFocused && restorationOwner.sectionId == slot.id },
+            onMoveUp: onTopMenuFocusRequest,
+            onFocus: { entry in
+                noteCardFocus(entry.id, in: slot.id)
+                restorationOwner.sectionId = slot.id
+                let source = TVSkylineMarqueeSource.library(entry.library)
+                marqueeSource = source
+                marqueeModel.preview(marqueeContent(for: source), neighborBackdropURLs: [])
+            }
+        )
     }
 
     @ViewBuilder
@@ -292,7 +325,7 @@ struct TVSkylineSectionFeed: View {
             if section.sectionType != "watch_party_together", !section.isContinueWatchingSection { action = nil }
         }
         .modifier(TVSkylineArtworkVisibility(onVisible: {
-            warmRows(after: tvRails.isEmpty ? index : sections.firstIndex { $0.id == section.id } ?? index)
+            warmRows(after: tvRails.isEmpty && libraries.isEmpty && pagesLibrary == nil ? index : sections.firstIndex { $0.id == section.id } ?? index)
         }))
         // Play and the card menus open in the row's library too.
         .environment(\.browseLibraryId, rowLibraryId)
@@ -435,7 +468,25 @@ struct TVSkylineSectionFeed: View {
         case .title(let item, let section): marqueeContent(for: item, in: section)
         case .collection(let card, let section): marqueeContent(for: card, in: section)
         case .channel(let item, let rail): marqueeContent(for: LiveTVOnNowCard(item), in: rail)
+        case .library(let library): marqueeContent(for: library)
         }
+    }
+
+    /// The name over the picture its card shows.
+    private func marqueeContent(for library: Library) -> TVMarqueeContent {
+        let backdrop = TVLibraryCard.artwork(in: ResponseCache.shared.get(CacheKey.librarySections(library.id)))
+        return TVMarqueeContent(
+            id: "\(TVLibrariesRow.id)#\(library.id)", contentId: nil, rowId: TVLibrariesRow.id,
+            eyebrow: TVLibraryTabLabel.libraries, title: library.name,
+            logoUrl: nil, badges: [], metaParts: [], rating: nil, trailingMetaParts: [],
+            runtimeMetaIndex: 0, runtimeText: nil, synopsis: nil,
+            backdropUrl: backdrop, backdropThumbhash: nil,
+            fallbackArtworkUrl: library.posterUrl, fallbackArtworkThumbhash: nil,
+            fallbackArtworkAspect: .poster, baseOverlayData: nil, contentRatingBadge: nil,
+            progressUpdatedAt: nil, prefersLastUsedPlaybackMetadata: false,
+            isEpisode: false, protectsEpisodeImages: false, seriesContextId: nil,
+            seriesContextSeasonNumber: nil
+        )
     }
 
     /// A station has no library item to enrich or write watch state against.
@@ -562,7 +613,9 @@ struct TVSkylineSectionFeed: View {
     /// The rows changed: keep the previewed card, rebuilt from the new rows,
     /// while it is still there; otherwise start over from the first card.
     private func refreshMarqueeSource() {
-        guard let source = marqueeSource?.refreshed(in: sections, tvRails: tvRails) else {
+        guard let source = marqueeSource?.refreshed(
+            in: sections, tvRails: tvRails, libraries: libraries + (pagesLibrary.map { [$0] } ?? [])
+        ) else {
             marqueeSource = nil
             marqueeModel.clearSelection()
             seedMarqueeFromFirstItem()
@@ -614,12 +667,17 @@ private enum TVSkylineMarqueeSource {
     case title(SectionItem, section: ResolvedSection)
     case collection(SectionCollectionCard, section: ResolvedSection)
     case channel(LiveTVOnNowItem, rail: LiveTVHomeRail)
+    case library(Library)
 
     /// The first card of `section`, in the kind the row holds.
     static func firstCard(in slot: HomeFeedSlot) -> TVSkylineMarqueeSource? {
         switch slot {
         case .tv(let rail):
             return rail.items.first.map { .channel($0, rail: rail) }
+        case .libraries(let libraries):
+            return libraries.first.map { .library($0) }
+        case .libraryPages(let library):
+            return .library(library)
         case .section(let section):
             if section.holdsCollections {
                 return section.collections.first.map { .collection($0, section: section) }
@@ -629,8 +687,12 @@ private enum TVSkylineMarqueeSource {
     }
 
     /// The same card in `sections`, or nil when its row no longer shows it.
-    func refreshed(in sections: [ResolvedSection], tvRails: [LiveTVHomeRail]) -> TVSkylineMarqueeSource? {
+    func refreshed(
+        in sections: [ResolvedSection], tvRails: [LiveTVHomeRail], libraries: [Library]
+    ) -> TVSkylineMarqueeSource? {
         switch self {
+        case .library(let library):
+            return libraries.first { $0.id == library.id }.map { .library($0) }
         case .channel(let item, let rail):
             guard let row = tvRails.first(where: { $0.id == rail.id }),
                   let current = row.items.first(where: { $0.id == item.id }) else { return nil }

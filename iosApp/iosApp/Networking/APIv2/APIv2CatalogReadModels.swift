@@ -550,6 +550,7 @@ struct APIv2UserLibrary: Decodable {
     let type: String
     let sortOrder: Int
     @ArtworkURL var posterUrl: String?
+    var tab: LibraryTab? = nil
 }
 
 /// Complete Discover rows use the same flat catalog-card fields as section shelves.

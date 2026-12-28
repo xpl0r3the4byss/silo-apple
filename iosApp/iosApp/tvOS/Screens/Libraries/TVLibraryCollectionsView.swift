@@ -15,6 +15,8 @@ struct TVLibraryCollectionsView: View {
     var isTopMenuFocused: Bool = false
     /// Boundary hand-up toward the pill row for the first visual grid row.
     let onMoveUp: (() -> Void)?
+    /// Heads the page when it is a screen of its own.
+    var title: String?
 
     @State private var collectionSections: [LibraryCollectionSection] = []
     @State private var isLoadingCollections = false
@@ -34,8 +36,22 @@ struct TVLibraryCollectionsView: View {
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 44, pinnedViews: []) {
-                Color.clear
-                    .frame(height: SiloTheme.Skyline.libraryContentTopInset)
+                if let title {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: title)
+                            .font(.system(size: 64, weight: .bold))
+                            .foregroundColor(.siloOnSurface)
+                        Text(verbatim: TVLibraryPill.collections.title)
+                            .font(.siloHeadline)
+                            .foregroundColor(.siloSecondaryText)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, SiloTheme.safePadding)
+                    .padding(.top, SiloTheme.smallPadding)
+                } else {
+                    Color.clear
+                        .frame(height: SiloTheme.Skyline.libraryContentTopInset)
+                }
 
                 gridContent
             }
