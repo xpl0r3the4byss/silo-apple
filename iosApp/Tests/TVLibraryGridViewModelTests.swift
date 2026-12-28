@@ -57,7 +57,7 @@ final class TVLibraryGridViewModelTests: XCTestCase {
         .json(200, Self.pageBody(ids, nextCursor: nextCursor))
     }
 
-    private static func pageBody(_ ids: [String], nextCursor: String? = nil) -> String {
+    private nonisolated static func pageBody(_ ids: [String], nextCursor: String? = nil) -> String {
         let items = ids.map { #"{"content_id":"\#($0)","type":"movie","title":"\#($0)"}"# }.joined(separator: ",")
         let page = nextCursor.map { #"{"has_more":true,"next_cursor":"\#($0)"}"# } ?? #"{"has_more":false}"#
         return #"{"items":[\#(items)],"page":\#(page),"total":\#(ids.count),"total_exact":true,"window_cursor":"w"}"#
@@ -84,85 +84,73 @@ final class TVLibraryGridViewModelTests: XCTestCase {
         XCTAssertEqual(model.filter.namePrefix, "Z")
     }
 
-    func testLetterSelectionPagesDisjointRunsAndStopsAtEachBoundary() async throws {
-        let index = ##"""
-        {"total":104,"letters":[{"letter":"#","count":1,"position":0},
-          {"letter":"E","count":102,"position":1},{"letter":"F","count":1,"position":102}],
-         "runs":[{"letter":"#","position":0},{"letter":"E","position":1},
-          {"letter":"F","position":102},{"letter":"E","position":103}]}
-        """##
-        let first = (0..<100).map { "movie:eagle-\($0)" }
-        stub.sequence([.json(200, index), page(first, nextCursor: "ignored"), page(["movie:earth"]),
-                       page(["movie:Élite"]), page(["movie:2-fast"]), page(["movie:all"])])
-        let model = TVLibraryGridViewModel(
-            libraryId: 990_107, libraryType: "mixed", mediaScope: .movie, api: try await api()
-        )
-        await model.loadLetterIndex()
-        XCTAssertEqual(model.availableLetters, ["#", "E", "F"])
-        await model.jumpToPrefix("E")
-        XCTAssertTrue(model.hasMore)
-        await model.loadMoreIfNeeded()
-        XCTAssertTrue(model.hasMore)
-        await model.loadMoreIfNeeded()
-        XCTAssertEqual(model.items.map(\.contentId), first + ["movie:earth", "movie:Élite"])
-        XCTAssertFalse(model.hasMore)
+    /// 250 titles: A to 119, L from 120, M from 200.
+    private nonisolated static let letters = #"""
+    {"total":250,"letters":[{"letter":"A","count":120,"position":0},{"letter":"L","count":80,"position":120},
+      {"letter":"M","count":50,"position":200}],
+     "runs":[{"letter":"A","position":0},{"letter":"L","position":120},{"letter":"M","position":200}]}
+    """#
 
-        await model.jumpToPrefix("#")
-        XCTAssertEqual(model.items.map(\.contentId), ["movie:2-fast"])
-        XCTAssertFalse(model.hasMore)
-        let queries = stub.requests.dropFirst().map(\.query)
-        XCTAssertEqual(queries.map { $0["seek"] }, ["1", "101", "103", nil])
-        XCTAssertEqual(queries.map { $0["limit"] }, ["100", "1", "1", "1"])
-        for query in queries {
-            XCTAssertEqual(query["type"], "movie")
-            XCTAssertEqual(query["library_id"], "990107")
-            XCTAssertNil(query["name_prefix"])
-            XCTAssertNil(query["cursor"])
+    /// A server of `total` titles that answers by list position.
+    private func listServer(total: Int = 250) -> StubURLProtocol.Handler {
+        let handler = StubURLProtocol.Handler()
+        handler.route(StubURLProtocol.path("/api/v2/catalog/letters")) { _ in .json(Self.letters) }
+        handler.route(StubURLProtocol.any) { request in
+            let start = request.query["seek"].flatMap(Int.init) ?? 0
+            let limit = request.query["limit"].flatMap(Int.init) ?? 100
+            return .json(Self.pageBody((start..<min(total, start + limit)).map { "movie:\($0)" }, nextCursor: "next"))
         }
-        await model.jumpToPrefix(nil)
-        XCTAssertEqual(model.items.map(\.contentId), ["movie:all"])
-        XCTAssertNil(stub.requests.last?.query["seek"])
-        XCTAssertNil(model.filter.namePrefix)
+        return handler
     }
 
-    func testFavoriteRemovalReindexesBeforeLetterJumpAndPagination() async throws {
-        // Removing A shifts Eagle to the front. Removing Eagle before paging
-        // then shifts Élite, the second E run, from position 2 to 1.
-        stub.sequence(path: "/api/v2/catalog/letters", [
-            .json(200, """
-                {"total":4,"letters":[{"letter":"A","count":1,"position":0},{"letter":"E","count":2,"position":1},{"letter":"F","count":1,"position":2}],
-                 "runs":[{"letter":"A","position":0},{"letter":"E","position":1},{"letter":"F","position":2},{"letter":"E","position":3}]}
-                """),
-            .json(200, """
-                {"total":3,"letters":[{"letter":"E","count":2,"position":0},{"letter":"F","count":1,"position":1}],
-                 "runs":[{"letter":"E","position":0},{"letter":"F","position":1},{"letter":"E","position":2}]}
-                """),
-            .json(200, """
-                {"total":2,"letters":[{"letter":"F","count":1,"position":0},{"letter":"E","count":1,"position":1}],
-                 "runs":[{"letter":"F","position":0},{"letter":"E","position":1}]}
-                """)
-        ])
-        stub.sequence(path: "/api/v2/catalog", [page(["movie:eagle"]), page(["movie:Élite"])])
-        let libraryId = 990_109
-        let gridKeys = CacheKey.tvLibrary(libraryId: libraryId, filterKey: "")
-        var filter = CatalogFilterState.none
-        filter.watchStatus = .favorited
+    func testLetterJumpKeepsTheWholeListAroundIt() async throws {
+        let server = listServer()
         let model = TVLibraryGridViewModel(
-            libraryId: libraryId, libraryType: "movies", initialFilter: filter, api: try await api()
+            libraryId: 990_107, libraryType: "mixed", mediaScope: .movie,
+            api: try await api(session: server.makeSession())
+        )
+        await model.loadInitial()
+        await model.loadLetterIndex()
+        XCTAssertTrue(model.jumpsToLetters)
+        guard model.items.count == 250 else { return XCTFail("every title has its place at once") }
+        XCTAssertEqual(model.items.count, 250, "every title has its place at once")
+        XCTAssertFalse(model.hasMore)
+        XCTAssertTrue(model.items[120].isPlaceholder)
+
+        let position = await model.position(forJumpTo: "L")
+        XCTAssertEqual(position, 120)
+        XCTAssertNil(model.filter.namePrefix, "a jump does not narrow the list")
+        XCTAssertEqual(model.items.count, 250)
+        XCTAssertEqual(model.items[119].contentId, "movie:119", "the title before the letter")
+        XCTAssertEqual(model.items[120].contentId, "movie:120")
+
+        model.setPosterRowVisibility(198..<204, isVisible: true)
+        for _ in 0..<200 where model.items[200].isPlaceholder { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.items[200].contentId, "movie:200", "the next letter follows")
+        XCTAssertEqual(model.items[0].contentId, "movie:0")
+
+        model.noteFocus(at: 199)
+        XCTAssertEqual(model.selectedLetter, "L")
+        model.noteFocus(at: 200)
+        XCTAssertEqual(model.selectedLetter, "M")
+        let missing = await model.position(forJumpTo: "Q")
+        XCTAssertNil(missing)
+    }
+
+    func testLetterIndexBeforeTheFirstPageStillGivesTheWholeList() async throws {
+        let server = listServer()
+        let model = TVLibraryGridViewModel(
+            libraryId: 990_110, libraryType: "movies", api: try await api(session: server.makeSession())
         )
         await model.loadLetterIndex()
+        XCTAssertTrue(model.items.isEmpty, "the skeleton stays until there are titles")
+        await model.loadInitial()
+        XCTAssertEqual(model.items.count, 250)
+        XCTAssertEqual(model.items[0].contentId, "movie:0")
 
-        ResponseCache.shared.removeAll(withPrefix: gridKeys)
-        await model.jumpToPrefix("E")
-        XCTAssertNil(stub.requests.last?.query["seek"], "The first E is now at position zero")
-        XCTAssertEqual(model.availableLetters, ["E", "F"])
-        XCTAssertTrue(model.hasMore)
-
-        ResponseCache.shared.removeAll(withPrefix: gridKeys)
-        await model.loadMoreIfNeeded()
-        XCTAssertEqual(stub.requests.last?.query["seek"], "1")
-        XCTAssertEqual(model.items.map(\.contentId), ["movie:Élite"])
-        XCTAssertFalse(model.hasMore)
+        await model.setSort(.addedAt)
+        XCTAssertFalse(model.jumpsToLetters)
+        XCTAssertFalse(model.items.contains(where: \.isPlaceholder), "only title order has positions")
     }
 
     func testOlderServerUsesLiteralLettersAndNeverRequestsLiteralHash() async throws {
@@ -170,9 +158,9 @@ final class TVLibraryGridViewModelTests: XCTestCase {
         let model = TVLibraryGridViewModel(libraryId: 990_108, libraryType: "movies", api: try await api())
         await model.loadLetterIndex()
         XCTAssertNil(model.availableLetters)
-        await model.jumpToPrefix("#")
+        await model.filterToPrefix("#")
         XCTAssertEqual(stub.requests.count, 1)
-        await model.jumpToPrefix("E")
+        await model.filterToPrefix("E")
         XCTAssertEqual(stub.requests.last?.query["name_prefix"], "E")
         XCTAssertEqual(model.items.map(\.contentId), ["movie:eagle"])
     }

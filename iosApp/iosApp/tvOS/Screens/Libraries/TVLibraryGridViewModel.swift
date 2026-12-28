@@ -22,13 +22,20 @@ final class TVLibraryGridViewModel {
     private(set) var facets: CatalogFacets?
     private var indexedLetters: (query: APIv2CatalogQuery, index: APIv2CatalogLetters?, fetchedAt: UInt64)?
     private var letterIndexRead = 0
-    // Freeze the runs for one selection. A refresh of the rail while a title
-    // is open must not change the positions of a partially loaded grid.
-    private var letterRuns: ArraySlice<Range<Int>> = []
-    private var letterOwner: CapturedOrdinaryRequestAuth?
+    /// Reads the title-ordered list by position. While it is set, `items`
+    /// holds a place for every title, so a letter is only a scroll away.
+    @ObservationIgnored private var pager: CatalogPositionPager?
+    @ObservationIgnored private var pagerIndex: (query: APIv2CatalogQuery, index: APIv2CatalogLetters)?
+    /// The letter of the title that last had focus, marked on the rail.
+    private(set) var currentLetter: String?
 
-    /// The rail keeps prefix selection for directional focus. Ask the same
-    /// index as Browse which letters have results, before applying a prefix.
+    /// Whether the rail jumps in the whole list. A server without a letter
+    /// index can only narrow the list to a letter.
+    var jumpsToLetters: Bool { currentIndex != nil }
+
+    var selectedLetter: String? { jumpsToLetters ? currentLetter : filter.namePrefix }
+
+    /// Where each letter sits in the list the filters give.
     var letterIndexQuery: APIv2CatalogQuery? {
         guard filter.sort == .title else { return nil }
         var allLetters = filter
@@ -62,7 +69,11 @@ final class TVLibraryGridViewModel {
         do {
             let index = try await api.catalogLetters(query)
             guard read == letterIndexRead, query == letterIndexQuery, !Task.isCancelled else { return }
+            // Read after a favorite or watched change, the same letters can
+            // hold other titles.
+            let isStale = letterIndexInvalidated
             indexedLetters = (query, index, token)
+            syncPager(rereadsTitles: isStale)
         } catch {
             guard read == letterIndexRead, query == letterIndexQuery, !Task.isCancelled else { return }
             if indexedLetters?.query != query || letterIndexInvalidated {
@@ -175,20 +186,31 @@ final class TVLibraryGridViewModel {
 
     func loadMoreIfNeeded() async {
         guard hasMore, !isLoading, !isRefreshing else { return }
-        if !letterRuns.isEmpty, letterIndexInvalidated {
-            // Restart the letter instead of appending at an obsolete offset.
-            await reload()
-            return
-        }
         // Without a continuation the grid shows a cached page 1 whose refresh
         // failed; `fetchPage` starts over from page 1 instead of guessing a cursor.
         await fetchPage(reset: false)
     }
 
-    /// Only the index knows which titles sort under a symbol or folded
-    /// initial. A server without it can still match literal A–Z prefixes.
-    func jumpToPrefix(_ letter: String?) async {
-        guard letter != "#" || currentIndex?.position(of: "#") != nil else { return }
+    /// Position of `letter`'s first title, once the titles there have been
+    /// read or `patience` has passed. The whole list stays in the grid.
+    func position(forJumpTo letter: String, patience: Duration = .seconds(1)) async -> Int? {
+        guard let pager, let position = currentIndex?.position(of: letter), position < pager.total else { return nil }
+        await pager.awaitLanding(at: position, patience: patience)
+        // A sort or filter change during the wait replaced the list.
+        guard self.pager === pager, !Task.isCancelled else { return nil }
+        return position
+    }
+
+    func noteFocus(at position: Int) {
+        guard let letter = currentIndex?.runs.last(where: { $0.position <= position })?.letter,
+              letter != currentLetter else { return }
+        currentLetter = letter
+    }
+
+    /// For a server without a letter index, which can match literal A–Z
+    /// prefixes but not a symbol or a folded initial.
+    func filterToPrefix(_ letter: String?) async {
+        guard letter != "#" else { return }
         filter.namePrefix = letter
         await reload()
     }
@@ -197,10 +219,9 @@ final class TVLibraryGridViewModel {
     func applyFilter(_ newFilter: CatalogFilterState) async {
         guard newFilter != filter else { return }
         filter = newFilter
-        // An indexed letter only has meaning in the title order it came from.
         if filter.sort != .title { filter.namePrefix = nil }
         BrowsePrefsStore.shared.saveState(filter, libraryId: libraryId, mediaScope: mediaScope?.rawValue)
-        await reload(refreshIndex: filter.namePrefix != nil)
+        await reload()
     }
 
     /// Clears every filter facet and the letter-rail prefix, keeping the sort.
@@ -232,6 +253,10 @@ final class TVLibraryGridViewModel {
             visiblePosterRows[range.lowerBound] = range
         } else {
             visiblePosterRows.removeValue(forKey: range.lowerBound)
+        }
+        if let first = visiblePosterRows.values.map(\.lowerBound).min(),
+           let last = visiblePosterRows.values.map(\.upperBound).max() {
+            pager?.show(first..<last)
         }
         refreshPosterPrefetch()
     }
@@ -287,7 +312,7 @@ final class TVLibraryGridViewModel {
 
     // MARK: - Fetch logic
 
-    private func reload(refreshIndex: Bool = false) async {
+    private func reload() async {
         // A cache-backed reload can preserve the grid's row identities and
         // visibility. Cancel old URLs without discarding that geometry.
         stopPosterPrefetchRequests()
@@ -296,30 +321,62 @@ final class TVLibraryGridViewModel {
         continuation = nil
         hasMore = true
         error = nil
-        letterOwner = nil
-        letterRuns = []
-        if refreshIndex || (filter.namePrefix != nil && letterIndexInvalidated) {
-            let revision = generation
-            isLoading = true
-            await loadLetterIndex()
-            guard revision == generation else { return }
-        }
-        if let letter = filter.namePrefix, let index = currentIndex, !letterIndexInvalidated {
-            letterRuns = index.ranges(for: letter)[...]
-            // The selected letter may have disappeared under a new filter.
-            if letterRuns.isEmpty {
-                hasMore = false
-                isLoading = false
-                isRefreshing = false
-                emptyReason = .noFilterMatches
-                return
-            }
-        } else {
-            if filter.namePrefix == "#" { filter.namePrefix = nil }
-            hydratePage1FromCache()
-        }
+        dropPager()
+        hydratePage1FromCache()
         refreshPosterPrefetch()
         await fetchPage(reset: true)
+    }
+
+    // MARK: - The whole list
+
+    /// Give every title its place once both the first titles and the letter
+    /// index are here. Kept while it reads the list the index describes.
+    private func syncPager(rereadsTitles: Bool = false) {
+        guard let index = currentIndex, let listQuery = letterIndexQuery, index.total > 0, filter.namePrefix == nil else {
+            return dropPager()
+        }
+        guard !items.isEmpty else { return }
+        if !rereadsTitles, pager != nil, pagerIndex?.query == listQuery, pagerIndex?.index == index { return }
+        dropPager()
+        let request = query(for: filter, limit: CatalogPositionPager.pageSize)
+        let pager = CatalogPositionPager(total: index.total) { [api] start, limit in
+            var request = request
+            request.limit = limit
+            request.seek = start
+            request.skipTotal = true
+            let page = try await api.catalogPage(request)
+            guard await api.isCurrentOwner(page.auth) else { throw HTTPError.requestIdentityChanged }
+            return page.response.items
+        }
+        if !rereadsTitles, !showsCachedFirstPage { pager.seed(items) }
+        self.pager = pager
+        pagerIndex = (listQuery, index)
+        pager.onChange = { [weak self] in self?.showPagedTitles() }
+        showPagedTitles()
+        if let first = visiblePosterRows.values.map(\.lowerBound).min(),
+           let last = visiblePosterRows.values.map(\.upperBound).max() {
+            pager.show(first..<last)
+        }
+    }
+
+    /// Titles already showing stay up until the list's own are read.
+    private func showPagedTitles() {
+        guard let pager else { return }
+        let shown = items
+        let type = mediaType == .audiobook ? "audiobook" : "movie"
+        items = (0..<pager.total).map { position in
+            pager.item(at: position)
+                ?? (shown.indices.contains(position) && !pager.isLoaded(position..<position + 1) ? shown[position] : nil)
+                ?? .placeholder(at: position, type: type)
+        }
+        hasMore = false
+        refreshPosterPrefetch()
+    }
+
+    private func dropPager() {
+        pager?.cancel()
+        pager = nil
+        pagerIndex = nil
     }
 
     private func query(for filter: CatalogFilterState, limit: Int) -> APIv2CatalogQuery {
@@ -337,8 +394,7 @@ final class TVLibraryGridViewModel {
         let myGeneration = generation
         let writeToken = ResponseCache.shared.writeToken
         let nextPage = reset ? nil : continuation
-        let run = letterRuns.first
-        isRefreshing = run == nil && nextPage == nil && !items.isEmpty
+        isRefreshing = nextPage == nil && !items.isEmpty
         isLoading = !isRefreshing
         error = nil
         defer {
@@ -351,22 +407,8 @@ final class TVLibraryGridViewModel {
         }
 
         do {
-            let page: CatalogListPage
-            let replacesItems: Bool
-            if let run {
-                var request = query(for: filter, limit: min(Self.pageSize, run.count))
-                request.namePrefix = nil
-                request.seek = run.lowerBound
-                request.skipTotal = true
-                page = try await api.catalogPage(request)
-                if let letterOwner, !(await api.isCurrentOwner(letterOwner)) {
-                    throw HTTPError.requestIdentityChanged
-                }
-                replacesItems = reset
-            } else {
-                (page, replacesItems) = try await CatalogListPage.read(after: nextPage, api: api) {
-                    try await api.catalogPage(query(for: filter, limit: Self.pageSize))
-                }
+            let (page, replacesItems) = try await CatalogListPage.read(after: nextPage, api: api) {
+                try await api.catalogPage(query(for: filter, limit: Self.pageSize))
             }
 
             // Discard if another reload superseded us while we awaited.
@@ -386,25 +428,17 @@ final class TVLibraryGridViewModel {
                 }
                 items = page.response.items
                 showsCachedFirstPage = false
-                if run == nil {
-                    ResponseCache.shared.set(page.response, for: currentCacheKey, fetchedAt: writeToken)
-                }
+                ResponseCache.shared.set(page.response, for: currentCacheKey, fetchedAt: writeToken)
             } else {
                 items.append(contentsOf: page.response.items)
             }
-            if let run {
-                // Reusing a seek response's cursor would repeat the same page.
-                letterOwner = page.auth
-                let count = page.response.items.count
-                if count < run.count, count > 0 {
-                    letterRuns[letterRuns.startIndex] = (run.lowerBound + count)..<run.upperBound
-                } else {
-                    letterRuns.removeFirst()
-                }
-                hasMore = count > 0 && !letterRuns.isEmpty
+            continuation = page.continuation
+            hasMore = page.continuation != nil
+            if let pager {
+                if replacesItems { pager.replaceFromTop(page.response.items) }
+                showPagedTitles()
             } else {
-                continuation = page.continuation
-                hasMore = page.continuation != nil
+                syncPager()
             }
             refreshPosterPrefetch()
         } catch {
@@ -413,8 +447,7 @@ final class TVLibraryGridViewModel {
             case HTTPError.requestIdentityChanged, HTTPError.authorityChanged:
                 items = []
                 continuation = nil
-                letterRuns = []
-                letterOwner = nil
+                dropPager()
                 indexedLetters = nil
                 hasMore = false
             default:
@@ -423,19 +456,6 @@ final class TVLibraryGridViewModel {
             if items.isEmpty {
                 self.error = ErrorState(error)
             }
-        }
-    }
-}
-
-private extension APIv2CatalogLetters {
-    // A title sort can put Eagle and Élite in separate runs under E.
-    func ranges(for letter: String) -> [Range<Int>] {
-        runs.indices.compactMap { i in
-            guard runs[i].letter == letter else { return nil }
-            let start = runs[i].position
-            let end = i + 1 < runs.count ? runs[i + 1].position : total
-            guard start >= 0, start < end, end <= total else { return nil }
-            return start..<end
         }
     }
 }

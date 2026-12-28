@@ -4,8 +4,10 @@ import SwiftUI
 /// The server index groups accented initials with their base letters and
 /// puts digits and symbols under "#". Older servers match literal A–Z only.
 struct TVAlphabetRail: View {
-    /// Currently-selected prefix, or nil when no filter is applied.
+    /// The letter focus was last in, or the one the list is narrowed to.
     let selected: String?
+    /// "All" undoes narrowing to a letter; a jump has nothing to undo.
+    var showsAll = true
     let availableLetters: [String]?
     let onSelect: (String?) -> Void
     /// Focus left the letters for the posters.
@@ -90,7 +92,8 @@ struct TVAlphabetRail: View {
         let available = availableLetters.map { Set($0) }
         // Preserve native focus and the selection while the index refreshes.
         return Self.fallbackLetters.filter { letter in
-            if letter == Self.allEntry || letter == selected || letter == focusedLetter { return true }
+            if letter == Self.allEntry { return showsAll }
+            if letter == selected || letter == focusedLetter { return true }
             return available?.contains(letter) ?? (letter != "#")
         }
     }

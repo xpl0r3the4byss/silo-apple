@@ -35,12 +35,18 @@ struct TVCatalogGrid: View {
     var returnRequest: Int = 0
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
     var onUserStateChanged: ((BrowseItem, MediaItemUserState) -> Void)? = nil
+    /// The grid has a place for every title in the list, some still loading.
+    /// Cards belong to their position, so focus stays put as titles arrive.
+    var isPositional = false
+    /// Moves focus to a position, already scrolled into view by the caller.
+    var positionFocus: TVGridPositionFocus? = nil
+    var onPositionFocused: ((Int) -> Void)? = nil
 
     @Namespace private var gridFocusNamespace
     @FocusState private var focusedItemId: String?
     @State private var lastFocusedItemId: String?
     @State private var lastAppliedFocusRequest = 0
-    @State private var uiCustomization = UICustomizationPreferences.shared
+    @State private var lastPositionFocus: TVGridPositionFocus?
     @Environment(\.browseLibraryId) private var playbackLibraryId
     @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
     @Environment(AppRouter.self) private var router
@@ -60,12 +66,19 @@ struct TVCatalogGrid: View {
     private let rowSpacing: CGFloat = 60
 
     private var resolvedColumnCount: Int {
-        let posterSize = uiCustomization.cardPresentation.posterSize
+        Self.columnCount(columnCount, cardWidth: cardWidth, availableWidth: availableWidth)
+    }
+
+    /// How many posters a row holds, for a caller that scrolls to a position.
+    static func columnCount(
+        _ columnCount: Int = 6, cardWidth: CGFloat = SiloTheme.posterCardWidth, availableWidth: CGFloat? = nil
+    ) -> Int {
+        let posterSize = UICustomizationPreferences.shared.cardPresentation.posterSize
         let count = AdaptiveColumns.tvPosterCount(standardCount: columnCount, posterSize: posterSize)
         guard let fit = AdaptiveColumns.widthFittedPosters(
                   containerWidth: availableWidth ?? (1920 - 2 * SiloTheme.safePadding),
                   minimumCardWidth: cardWidth * posterSize.scale,
-                  spacing: columnSpacing,
+                  spacing: 40,
                   minimumColumns: 1
               ) else { return count }
         return min(count, fit.columnCount)
@@ -78,6 +91,7 @@ struct TVCatalogGrid: View {
             columnCount: count,
             columnSpacing: columnSpacing,
             rowSpacing: rowSpacing,
+            isPositional: isPositional,
             onRowVisibilityChange: onRowVisibilityChange
         ) { index, item in
             TVFocusContent(
@@ -88,7 +102,7 @@ struct TVCatalogGrid: View {
                     playbackLibraryId: playbackLibraryId,
                     allowsDirectPlayback: allowsDirectPlayback
                 ),
-                isFocused: focusedItemId == item.contentId
+                isFocused: focusedItemId == focusKey(item, at: index)
             ) {
                 card(for: item, at: index, columnCount: count)
             }
@@ -102,6 +116,11 @@ struct TVCatalogGrid: View {
         .onChange(of: returnRequest) { _, _ in returnFocus() }
         // Only the first item matters: a pending request lands once it exists.
         .onChange(of: items.first?.contentId) { _, _ in applyFocusRequest(focusRequest) }
+        .task(id: positionFocus) { await applyPositionFocus() }
+        .onChange(of: focusedItemId) { _, key in
+            guard isPositional, let key, let position = Int(key.dropFirst(Self.positionKey.count)) else { return }
+            onPositionFocused?(position)
+        }
 
         if isLoading {
             HStack {
@@ -136,8 +155,8 @@ struct TVCatalogGrid: View {
             prefersDefaultFocus: prefersDefaultFocusOnFirstItem && index == 0,
             defaultFocusNamespace: gridFocusNamespace,
             focusBinding: $focusedItemId,
-            focusContentId: item.contentId,
-            contentId: boxSet == nil ? item.contentId : nil,
+            focusContentId: focusKey(item, at: index),
+            contentId: boxSet == nil && !item.isPlaceholder ? item.contentId : nil,
             boxSet: boxSet,
             onUserStateChanged: onUserStateChanged.map { update in { update(item, $0) } }
         )
@@ -148,6 +167,7 @@ struct TVCatalogGrid: View {
     }
 
     private func open(_ item: BrowseItem) {
+        if item.isPlaceholder { return }
         if item.isBoxSet {
             if let boxSet = item.boxSet, let route = Route.boxSet(boxSet) { router.navigate(to: route) }
             return
@@ -156,7 +176,7 @@ struct TVCatalogGrid: View {
     }
 
     private func playAction(for item: BrowseItem) -> (() -> Void)? {
-        guard allowsDirectPlayback, SiloMediaType.isDirectlyPlayable(item.type) else { return nil }
+        guard allowsDirectPlayback, !item.isPlaceholder, SiloMediaType.isDirectlyPlayable(item.type) else { return nil }
         return {
             router.presentPlayer(
                 contentId: item.contentId,
@@ -170,16 +190,64 @@ struct TVCatalogGrid: View {
     /// Goes to the first card when the last one is no longer listed.
     private func returnFocus() {
         guard let first = items.first else { return }
-        let last = lastFocusedItemId.flatMap { id in items.contains { $0.contentId == id } ? id : nil }
-        focusedItemId = last ?? first.contentId
+        let last = lastFocusedItemId.flatMap { key in
+            items.indices.contains { focusKey(items[$0], at: $0) == key } ? key : nil
+        }
+        focusedItemId = last ?? focusKey(first, at: 0)
     }
 
     private func applyFocusRequest(_ request: Int) {
         guard request > 0, request != lastAppliedFocusRequest else { return }
-        guard let firstItemId = items.first?.contentId else { return }
+        guard let first = items.first else { return }
         lastAppliedFocusRequest = request
-        focusedItemId = firstItemId
+        focusedItemId = focusKey(first, at: 0)
     }
+
+    private static let positionKey = "position:"
+
+    private func focusKey(_ item: BrowseItem, at index: Int) -> String {
+        isPositional ? "\(Self.positionKey)\(index)" : item.contentId
+    }
+
+    /// The row was just scrolled to and may not be built yet.
+    private func applyPositionFocus() async {
+        // The task runs again when the grid is back from a title's page.
+        guard let positionFocus, positionFocus != lastPositionFocus,
+              isPositional, items.indices.contains(positionFocus.position) else { return }
+        lastPositionFocus = positionFocus
+        let key = focusKey(items[positionFocus.position], at: positionFocus.position)
+        for _ in 0..<10 {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled, focusedItemId != key else { return }
+            focusedItemId = key
+        }
+    }
+}
+
+/// A request to focus a grid position. Each one is new, also for the same place.
+struct TVGridPositionFocus: Equatable {
+    let position: Int
+    private let request = UUID()
+
+    init(position: Int) { self.position = position }
+}
+
+extension BrowseItem {
+    private static let placeholderPrefix = "placeholder:"
+
+    /// Holds the place of a title that has not been read yet.
+    static func placeholder(at position: Int, type: String) -> BrowseItem {
+        BrowseItem(
+            contentId: "\(placeholderPrefix)\(position)", type: type, title: " ", year: nil, genres: nil,
+            contentRating: nil, advisoryAge: nil, advisorySource: nil, status: nil, ratingImdb: nil,
+            ratingTmdb: nil, ratingRtCritic: nil, ratingRtAudience: nil, runtime: nil, originalLanguage: nil,
+            studios: nil, networks: nil, showStatus: nil, overview: nil, posterThumbhash: nil,
+            backdropThumbhash: nil, addedAt: nil, releaseDate: nil, lastAirDate: nil, userState: nil,
+            overlaySummary: nil
+        )
+    }
+
+    var isPlaceholder: Bool { contentId.hasPrefix(Self.placeholderPrefix) }
 }
 
 /// Full-width row focus sections let a down swipe land in a ragged row.
@@ -188,6 +256,8 @@ struct TVCatalogGridRows<Item: Identifiable, Card: View>: View {
     let columnCount: Int
     let columnSpacing: CGFloat
     let rowSpacing: CGFloat
+    /// Cards keep their identity by position instead of by item.
+    var isPositional = false
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
     @ViewBuilder let card: (Int, Item) -> Card
 
@@ -211,9 +281,17 @@ struct TVCatalogGridRows<Item: Identifiable, Card: View>: View {
     private func row(start: Int) -> some View {
         let end = min(start + columnCount, items.count)
         return HStack(alignment: .top, spacing: columnSpacing) {
-            ForEach(Array(items[start..<end].enumerated()), id: \.element.id) { offset, item in
-                card(start + offset, item)
-                    .frame(maxWidth: .infinity)
+            if isPositional {
+                // Not a bare Int: that names a row (`scrollTo`).
+                ForEach(Array(items[start..<end].enumerated()), id: \.offset.description) { offset, item in
+                    card(start + offset, item)
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                ForEach(Array(items[start..<end].enumerated()), id: \.element.id) { offset, item in
+                    card(start + offset, item)
+                        .frame(maxWidth: .infinity)
+                }
             }
             ForEach(0..<(columnCount - (end - start)), id: \.self) { _ in
                 Color.clear.frame(maxWidth: .infinity).frame(height: 1)

@@ -5,8 +5,8 @@ import SwiftUI
 ///
 /// Can be entered either from the landing page (with a pre-applied filter,
 /// e.g. genre=Action) or directly (`TVLibraryFilter.none`) for a full browse.
-/// The letter rail always sits on the right and modifies `namePrefix` on the
-/// current filter, so "Action / T" is a valid composite state.
+/// The letter rail always sits on the right. A letter moves the grid to its
+/// first title, with the rest of the list above and below it.
 struct TVLibraryGridView: View {
     let libraryId: Int
     let libraryName: String
@@ -41,6 +41,8 @@ struct TVLibraryGridView: View {
     @State private var gridReturnRequest = 0
     @State private var lastShellFocusRequest = 0
     @State private var shuffleLauncher = ShuffleLauncher()
+    @State private var jump: Task<Void, Never>?
+    @State private var positionFocus: TVGridPositionFocus?
 
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
@@ -93,6 +95,12 @@ struct TVLibraryGridView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page(proxy)
+        }
+    }
+
+    private func page(_ proxy: ScrollViewProxy) -> some View {
         // Center the rail in the grid's trailing inset. Expanding a letter
         // leaves every poster and its native focus target in place.
         ZStack(alignment: .trailing) {
@@ -102,10 +110,11 @@ struct TVLibraryGridView: View {
 
             if showsAlphabetRail, viewModel.filter.sort == .title {
                 TVAlphabetRail(
-                    selected: viewModel.filter.namePrefix,
+                    selected: viewModel.selectedLetter,
+                    showsAll: !viewModel.jumpsToLetters,
                     availableLetters: viewModel.availableLetters
-                ) { prefix in
-                    Task { await viewModel.jumpToPrefix(prefix) }
+                ) { letter in
+                    jump(to: letter, proxy)
                 } onLeave: {
                     gridReturnRequest += 1
                 }
@@ -128,7 +137,23 @@ struct TVLibraryGridView: View {
             guard showsAlphabetRail, viewModel.filter.namePrefix == nil else { return }
             await viewModel.loadLetterIndex()
         }
-        .onDisappear { viewModel.cancelPosterPrefetch() }
+        .onDisappear {
+            jump?.cancel()
+            viewModel.cancelPosterPrefetch()
+        }
+    }
+
+    private func jump(to letter: String?, _ proxy: ScrollViewProxy) {
+        jump?.cancel()
+        jump = Task {
+            guard viewModel.jumpsToLetters, let letter else { return await viewModel.filterToPrefix(letter) }
+            guard let position = await viewModel.position(forJumpTo: letter), !Task.isCancelled else { return }
+            // Rows are named by their first position. The first row is always
+            // built, and focus scrolls to it.
+            let row = position - position % TVCatalogGrid.columnCount()
+            if row > 0 { proxy.scrollTo(row, anchor: .center) }
+            positionFocus = TVGridPositionFocus(position: position)
+        }
     }
 
     @ViewBuilder
@@ -234,7 +259,10 @@ struct TVLibraryGridView: View {
                         returnRequest: gridReturnRequest,
                         onRowVisibilityChange: { range, isVisible in
                             viewModel.setPosterRowVisibility(range, isVisible: isVisible)
-                        }
+                        },
+                        isPositional: true,
+                        positionFocus: positionFocus,
+                        onPositionFocused: { viewModel.noteFocus(at: $0) }
                     )
                     .padding(.horizontal, SiloTheme.safePadding)
                 }
