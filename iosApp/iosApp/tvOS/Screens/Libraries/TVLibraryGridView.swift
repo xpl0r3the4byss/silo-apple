@@ -38,6 +38,7 @@ struct TVLibraryGridView: View {
     @State private var openPanel: TVBrowsePanel? = nil
     @State private var controlFocusRequest = 0
     @State private var gridFocusRequest = 0
+    @State private var gridReturnRequest = 0
     @State private var lastShellFocusRequest = 0
     @State private var shuffleLauncher = ShuffleLauncher()
 
@@ -105,6 +106,8 @@ struct TVLibraryGridView: View {
                     availableLetters: viewModel.availableLetters
                 ) { prefix in
                     Task { await viewModel.jumpToPrefix(prefix) }
+                } onLeave: {
+                    gridReturnRequest += 1
                 }
                 .frame(width: SiloTheme.safePadding)
             }
@@ -228,6 +231,7 @@ struct TVLibraryGridView: View {
                             Task { await viewModel.loadMoreIfNeeded() }
                         },
                         focusRequest: gridFocusRequest,
+                        returnRequest: gridReturnRequest,
                         onRowVisibilityChange: { range, isVisible in
                             viewModel.setPosterRowVisibility(range, isVisible: isVisible)
                         }

@@ -8,12 +8,15 @@ struct TVAlphabetRail: View {
     let selected: String?
     let availableLetters: [String]?
     let onSelect: (String?) -> Void
+    /// Focus left the letters for the posters.
+    let onLeave: () -> Void
 
     /// Tracks which letter (if any) currently has focus. `nil` means
     /// focus is outside the rail — in that state the rail collapses to
     /// a slim edge peek so the grid can breathe. Focus moving into any
     /// letter flips this non-nil and the rail expands.
     @FocusState private var focusedLetter: String?
+    @FocusState private var isLeaving: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -46,6 +49,9 @@ struct TVAlphabetRail: View {
                             }
                         )
                         .focused($focusedLetter, equals: letter)
+                        // Focus comes in on the current letter. tvOS would
+                        // take the one level with the poster it leaves.
+                        .disabled(!isExpanded && letter != entryLetter)
                     }
                 }
                 .frame(
@@ -62,6 +68,22 @@ struct TVAlphabetRail: View {
         // rail width (§4.2 acceptance: no drift animations).
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isExpanded)
         .focusSection()
+        // The letters run past the posters, and tvOS finds nothing level with
+        // the ones at the top. This edge beside them takes focus from any
+        // letter, by press or swipe, and hands it on.
+        .background(alignment: .leading) {
+            Color.clear
+                .frame(width: 2)
+                .frame(maxHeight: .infinity)
+                .ignoresSafeArea()
+                .focusable(isExpanded || isLeaving)
+                .focused($isLeaving)
+                .offset(x: -4)
+                .accessibilityHidden(true)
+        }
+        .onChange(of: isLeaving) { _, leaving in
+            if leaving { onLeave() }
+        }
     }
 
     private var letters: [String] {
@@ -71,6 +93,11 @@ struct TVAlphabetRail: View {
             if letter == Self.allEntry || letter == selected || letter == focusedLetter { return true }
             return available?.contains(letter) ?? (letter != "#")
         }
+    }
+
+    /// Where focus enters the rail.
+    private var entryLetter: String? {
+        letters.first(where: isSelected) ?? letters.first
     }
 
     private func isSelected(_ letter: String) -> Bool {

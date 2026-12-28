@@ -31,11 +31,14 @@ struct TVCatalogGrid: View {
     var aspectOverride: MediaCardAspect? = nil
     var prefersDefaultFocusOnFirstItem: Bool = false
     var focusRequest: Int = 0
+    /// Brings focus back to the card it was last on.
+    var returnRequest: Int = 0
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
     var onUserStateChanged: ((BrowseItem, MediaItemUserState) -> Void)? = nil
 
     @Namespace private var gridFocusNamespace
     @FocusState private var focusedItemId: String?
+    @State private var lastFocusedItemId: String?
     @State private var lastAppliedFocusRequest = 0
     @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.browseLibraryId) private var playbackLibraryId
@@ -95,6 +98,8 @@ struct TVCatalogGrid: View {
         .focusSection()
         .onAppear { applyFocusRequest(focusRequest) }
         .onChange(of: focusRequest) { _, request in applyFocusRequest(request) }
+        .onChange(of: focusedItemId) { _, id in lastFocusedItemId = id ?? lastFocusedItemId }
+        .onChange(of: returnRequest) { _, _ in returnFocus() }
         // Only the first item matters: a pending request lands once it exists.
         .onChange(of: items.first?.contentId) { _, _ in applyFocusRequest(focusRequest) }
 
@@ -160,6 +165,13 @@ struct TVCatalogGrid: View {
                 backdropURL: item.backdropUrl
             )
         }
+    }
+
+    /// Goes to the first card when the last one is no longer listed.
+    private func returnFocus() {
+        guard let first = items.first else { return }
+        let last = lastFocusedItemId.flatMap { id in items.contains { $0.contentId == id } ? id : nil }
+        focusedItemId = last ?? first.contentId
     }
 
     private func applyFocusRequest(_ request: Int) {
