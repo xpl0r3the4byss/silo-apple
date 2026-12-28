@@ -149,7 +149,8 @@ enum TVRootDestination: Hashable {
 
     var title: LocalizedStringResource {
         switch self {
-        case .home: return .topBarHome
+        // Not "Home", which reads like a tab of home movies.
+        case .home: return .verbatim("My Silo") // i18n-ignore: not in the shared catalog yet
         case .recommendations: return .topBarForYou
         case .libraryType(let type): return type.label
         case .calendar: return .topBarCalendar
