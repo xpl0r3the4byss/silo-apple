@@ -1933,7 +1933,11 @@ struct TVMainTabView: View {
         case .tvDetailPlayer(let play):
             PlayerView(detailPlayback: play)
         case .libraryPage(let library, .collections):
-            TVLibraryCollectionsView(library: library, onMoveUp: nil, title: library.name)
+            // No top menu hands focus to a pushed page, so it claims the first
+            // card itself. Otherwise the loading placeholder takes the focus
+            // away with it and the remote stops responding.
+            TVLibraryCollectionsView(library: library, focusRequest: 1, onMoveUp: nil, title: library.name)
+                .ignoresSafeArea(.container, edges: .horizontal) // the page has its own side margins
                 .siloBackground()
         case .libraryPage(let library, _):
             TVLibraryGridView(libraryId: library.id, libraryName: library.name, libraryType: library.type)
